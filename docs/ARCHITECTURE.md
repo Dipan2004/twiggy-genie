@@ -63,7 +63,7 @@ Properties: one service layer so no adapter can bypass policy; the agent has no 
 |---|---|---|
 | Host | **Vercel Hobby + Neon** remains the first choice (HANDOFF §10), **not yet deployed**: no Vercel/Neon credentials in this environment. Fallbacks in order: Render free + Neon + external pinger on `/healthz`, then Cloud Run. The spike runs unchanged as a plain Node process (the Render/Cloud Run shape) and is a pure `fetch(Request)->Response` Hono app (the Vercel shape). See *T05 findings* below | `apps/server/spike/`, local cold start 0.52 s to /healthz, 0.62 s to first DB tool call |
 | DB driver | `pg` on Node hosts; `@neondatabase/serverless` WebSocket `Pool` on Vercel; both behind `createPool`; interactive transactions via `withTx` only. Neon driver verified through a local ws bridge, **not** against Neon | `packages/db/test/neon.test.ts` (4 tests), `apps/server/spike/test/db.test.ts` |
-| MCP SDK variant / transport | `@modelcontextprotocol/sdk` **1.32.3** (pinned), `WebStandardStreamableHTTPServerTransport`, **stateless** (`sessionIdGenerator: undefined`), JSON response mode (`enableJsonResponse`), fresh `McpServer` + transport per request, behind Hono. **Legacy era only** (protocol up to 2025-11-25); the modern 2026-07-28 era is NOT supported by this SDK | `apps/server/spike/test/mcp.test.ts` (49 tests), Inspector CLI run |
+| MCP SDK variant / transport | **SDK v2**: `@modelcontextprotocol/server` 2.6.0 `createMcpHandler` (one factory serves BOTH eras: modern 2026-07-28 and legacy 2025 via its stateless fallback), behind Hono 4 with bearer auth; clients `@modelcontextprotocol/client` 2.6.0. v1 (`@modelcontextprotocol/sdk` 1.32.3, legacy only) kept as the isolated baseline in `apps/server/spike/` | `apps/server/spike-v2/test/both-eras.test.ts` (40 tests), v1 spike (49 tests), Inspector CLI on both |
 | Primary LLM | _filled by T14_ | |
 
 ### T05 findings (MCP transport + hosting spike; code in `apps/server/spike/`, temporary)
@@ -94,3 +94,25 @@ Properties: one service layer so no adapter can bypass policy; the agent has no 
 - Stateless means a new `McpServer` per request (tool registration cost is paid each time; measured negligible: 49 tests, sub-second).
 
 **Manual steps to deploy (no credentials here).** Neon: create project, copy the *pooled* connection string into `DATABASE_URL`, set `DB_DRIVER=neon`. Vercel: import repo, set `DATABASE_URL`, `DB_DRIVER=neon`, Node runtime (not Edge), expose `app.fetch` from an `api/` function. Render: Node web service, start `node apps/server/spike/main.ts` equivalent, `DB_DRIVER=pg`, external pinger on `/healthz` only (it never touches Neon). Measure the ≥31 min idle first request and record it here.
+
+### T05 follow-up: SDK v2, both protocol eras (code in `apps/server/spike-v2/`, temporary)
+
+**Decision: build on SDK v2.** It supersedes the "legacy only, modern unsupported" limitation recorded above (the v1 findings stay valid for v1).
+
+**Verified (real SDK v2 clients, 2026-12-22).**
+- `Client` with `versionNegotiation` `'auto'`, `{pin:'2026-07-28'}` and `'legacy'`. Modern: first request is `server/discover` (no `initialize`), `getProtocolEra()==='modern'`, negotiated `2026-07-28`, `getDiscoverResult().supportedVersions` contains it. Legacy: `initialize` → `notifications/initialized` → `tools/list`, era `legacy`, version `2025-11-25`. No `Mcp-Session-Id` in either.
+- Per era: tools list (input and output schemas with `additionalProperties:false`), `spike_whoami`/`spike_echo` invoke, `isError` for a throwing tool, strict-schema rejection of bad/extra args, unknown tool is an error. `ctx.era` in the tool result proves which serving path ran.
+- Auth in both eras (raw replay of the SDK-built discover request for modern): no/garbage/near-miss/expired/wrong-scheme/query-string/cookie → 401 + `WWW-Authenticate: Bearer`; auth runs before body parsing (malformed or oversize bodies without a token are 401); token never logged/returned; SDK client fails fast on 401 (no OAuth hang, <3 s).
+- Isolation: two users × 40 interleaved calls in each era, and a modern + a legacy client at once on one server, never cross identities. Two server instances, both eras, no shared state.
+- Errors: malformed JSON, bad version header, non-JSON-RPC bodies, wrong content-type → 4xx; >64 KB (declared and chunked, both eras) → 413 by the SDK; GET/DELETE/PUT → 405 `Allow: POST`; evil Origin → 403 (official `originValidation`, hostname based), absent Origin passes; 30-request malformed burst leaves both eras healthy.
+- The wire protocol is entirely the SDK's: we write no JSON-RPC; raw requests in tests only observe SDK output, and the modern raw probe replays the request the SDK client itself built.
+- Inspector CLI (row 3) works against the v2 server (served via the legacy path).
+
+**SDK v2 migration risks.**
+1. `@modelcontextprotocol/hono` 2.0.2 peers `hono ^4.11.4`: we moved to hono 4.13 (hono 5 gives a peer warning). Hono 5 is not usable with the adapter yet.
+2. `createMcpHonoApp` is NOT used as the entry: its JSON body parser runs before any auth we add (unauthenticated bodies are read and a parse failure is text/plain 400, tested). We use only its `originValidation` and the SDK's own 64 KB cap, with auth first.
+3. Legacy requests are answered by the SDK's stateless fallback as a single **SSE event** (`text/event-stream`, `event: message\ndata: {...}`), not application/json. Real clients handle it; a hand-rolled curl test must send `Accept: application/json, text/event-stream` and parse the `data:` line. Modern responses are JSON.
+4. Modern `server/discover` advertises only `2026-07-28`; legacy is served outside discovery. A client that probes discover and expects legacy versions listed would fall back to `initialize` (the SDK client does).
+5. Modern requests need the `_meta` envelope: hand-written probes get 400; curl-based hidden tests for the modern era must include it (the SDK client does).
+6. v2 is new (2.6.0): pin exact versions, re-run both-era tests on any bump. The v1 package stays in the workspace only for the baseline spike; delete both spikes before the real server.
+7. Not verified: Claude Code and AI SDK MCP client against v2 (S1 rows 4/5); Vercel adapter packaging; `@modelcontextprotocol/node` not needed (we use `@hono/node-server`).

@@ -35,4 +35,4 @@ Brief is silent on tool **argument** signatures; the shapes in `HANDOFF.md` §4.
 
 ## C. Deviations recorded during the build
 2026-12-22 · starter correction · P0-17 promoted to @submission; human signup requires a non-blank address and profile updates can change it, while eval users may omit it · owner clarification, no architecture redesign · 58 P0 rows (39 submission / 19 extended); DDL address constraints covered by evidence tests · owner requested.
-2026-12-22 · T05 · HANDOFF/S1 expects both protocol eras; SDK 1.32.3 supports only the legacy era (≤2025-11-25) and rejects `MCP-Protocol-Version: 2026-07-28` with 400 · evidence: `apps/server/spike/test/mcp.test.ts` "MODERN era" · smallest fix: stay on legacy era (P0-08a is the gate); revisit SDK v2 in T07 only if a target client requires the modern handshake
+2026-12-22 · T05 · HANDOFF/S1 expects both protocol eras; SDK 1.32.3 supports only the legacy era (≤2025-11-25) and rejects `MCP-Protocol-Version: 2026-07-28` with 400 · evidence: `apps/server/spike/test/mcp.test.ts` "MODERN era" · RESOLVED same day: SDK v2 2.6.0 adopted; both eras pass (ARCHITECTURE T05 follow-up)
