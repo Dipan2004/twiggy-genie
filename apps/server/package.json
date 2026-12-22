@@ -6,7 +6,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.spike.json --noEmit",
     "spike:start": "node spike/main.ts"
   },
@@ -16,8 +16,10 @@
     "@modelcontextprotocol/hono": "2.0.2",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@modelcontextprotocol/server": "2.6.0",
+    "@twiggy/core": "workspace:*",
     "@twiggy/db": "workspace:*",
     "hono": "^4.13.27",
+    "pino": "^10.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
