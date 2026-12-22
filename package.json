@@ -1,0 +1,34 @@
+{
+  "name": "twiggy-genie",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "verify:dataset": "node scripts/run-python.mjs evidence/ontology_check.py data/twiggy_genie_v1",
+    "bench:eta": "node scripts/run-python.mjs --out docs/eta-bench.md evidence/eta_bench.py data/twiggy_genie_v1",
+    "test:ddl": "node evidence/ddl_test.mjs db/migrations/0001_init.sql",
+    "check:schema": "node scripts/check-schema.mjs",
+    "test": "vitest run",
+    "test:unit": "vitest run packages/core",
+    "test:submission": "vitest run tests/submission",
+    "test:extended": "vitest run tests/extended",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "build": "pnpm -r build"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

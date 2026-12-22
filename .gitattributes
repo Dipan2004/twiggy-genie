@@ -1,0 +1,4 @@
+* text=auto eol=lf
+# byte-exact: hashed / must stay identical (SHA256SUMS, schema.sql == 0001_init.sql)
+data/** -text
+*.sql -text

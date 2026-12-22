@@ -1,0 +1,70 @@
+city restaurants 20 open 18 centroid (12.9680135, 77.587095)
+base (veg,no peanut declared,open,<=300): 209
+spice>=3: 60
+  th3 centroid   v=20 rf=1.0 buf=0: mean_eligible=6.0 min=6 max=6
+  th3 centroid   v=20 rf=1.0 buf=3: mean_eligible=5.0 min=5 max=5
+  th3 centroid   v=20 rf=1.3 buf=0: mean_eligible=3.0 min=3 max=3
+  th3 centroid   v=20 rf=1.3 buf=3: mean_eligible=1.0 min=1 max=1
+  th3 centroid   v=25 rf=1.0 buf=0: mean_eligible=13.0 min=13 max=13
+  th3 centroid   v=25 rf=1.0 buf=3: mean_eligible=5.0 min=5 max=5
+  th3 centroid   v=25 rf=1.3 buf=0: mean_eligible=5.0 min=5 max=5
+  th3 centroid   v=25 rf=1.3 buf=3: mean_eligible=3.0 min=3 max=3
+  th3 centroid   v=30 rf=1.0 buf=0: mean_eligible=19.0 min=19 max=19
+  th3 centroid   v=30 rf=1.0 buf=3: mean_eligible=13.0 min=13 max=13
+  th3 centroid   v=30 rf=1.3 buf=0: mean_eligible=9.0 min=9 max=9
+  th3 centroid   v=30 rf=1.3 buf=3: mean_eligible=5.0 min=5 max=5
+  th3 centroid   v=40 rf=1.0 buf=0: mean_eligible=27.0 min=27 max=27
+  th3 centroid   v=40 rf=1.0 buf=3: mean_eligible=22.0 min=22 max=22
+  th3 centroid   v=40 rf=1.3 buf=0: mean_eligible=19.0 min=19 max=19
+  th3 centroid   v=40 rf=1.3 buf=3: mean_eligible=13.0 min=13 max=13
+  th3 rest_locs  v=20 rf=1.0 buf=0: mean_eligible=9.0 min=1 max=19
+  th3 rest_locs  v=20 rf=1.0 buf=3: mean_eligible=6.2 min=0 max=12
+  th3 rest_locs  v=20 rf=1.3 buf=0: mean_eligible=6.3 min=0 max=13
+  th3 rest_locs  v=20 rf=1.3 buf=3: mean_eligible=4.2 min=0 max=9
+  th3 rest_locs  v=25 rf=1.0 buf=0: mean_eligible=11.8 min=1 max=20
+  th3 rest_locs  v=25 rf=1.0 buf=3: mean_eligible=8.2 min=1 max=17
+  th3 rest_locs  v=25 rf=1.3 buf=0: mean_eligible=8.5 min=1 max=19
+  th3 rest_locs  v=25 rf=1.3 buf=3: mean_eligible=5.8 min=0 max=12
+  th3 rest_locs  v=30 rf=1.0 buf=0: mean_eligible=15.1 min=4 max=23
+  th3 rest_locs  v=30 rf=1.0 buf=3: mean_eligible=10.1 min=1 max=17
+  th3 rest_locs  v=30 rf=1.3 buf=0: mean_eligible=10.6 min=1 max=20
+  th3 rest_locs  v=30 rf=1.3 buf=3: mean_eligible=7.7 min=1 max=16
+  th3 rest_locs  v=40 rf=1.0 buf=0: mean_eligible=20.8 min=7 max=31
+  th3 rest_locs  v=40 rf=1.0 buf=3: mean_eligible=15.3 min=4 max=22
+  th3 rest_locs  v=40 rf=1.3 buf=0: mean_eligible=15.5 min=4 max=24
+  th3 rest_locs  v=40 rf=1.3 buf=3: mean_eligible=10.6 min=2 max=17
+spice>=4: 22
+  th4 centroid   v=20 rf=1.0 buf=0: mean_eligible=4.0 min=4 max=4
+  th4 centroid   v=20 rf=1.0 buf=3: mean_eligible=4.0 min=4 max=4
+  th4 centroid   v=20 rf=1.3 buf=0: mean_eligible=2.0 min=2 max=2
+  th4 centroid   v=20 rf=1.3 buf=3: mean_eligible=1.0 min=1 max=1
+  th4 centroid   v=25 rf=1.0 buf=0: mean_eligible=5.0 min=5 max=5
+  th4 centroid   v=25 rf=1.0 buf=3: mean_eligible=4.0 min=4 max=4
+  th4 centroid   v=25 rf=1.3 buf=0: mean_eligible=4.0 min=4 max=4
+  th4 centroid   v=25 rf=1.3 buf=3: mean_eligible=2.0 min=2 max=2
+  th4 centroid   v=30 rf=1.0 buf=0: mean_eligible=7.0 min=7 max=7
+  th4 centroid   v=30 rf=1.0 buf=3: mean_eligible=5.0 min=5 max=5
+  th4 centroid   v=30 rf=1.3 buf=0: mean_eligible=4.0 min=4 max=4
+  th4 centroid   v=30 rf=1.3 buf=3: mean_eligible=4.0 min=4 max=4
+  th4 centroid   v=40 rf=1.0 buf=0: mean_eligible=11.0 min=11 max=11
+  th4 centroid   v=40 rf=1.0 buf=3: mean_eligible=8.0 min=8 max=8
+  th4 centroid   v=40 rf=1.3 buf=0: mean_eligible=7.0 min=7 max=7
+  th4 centroid   v=40 rf=1.3 buf=3: mean_eligible=5.0 min=5 max=5
+  th4 rest_locs  v=20 rf=1.0 buf=0: mean_eligible=3.8 min=0 max=9
+  th4 rest_locs  v=20 rf=1.0 buf=3: mean_eligible=2.5 min=0 max=6
+  th4 rest_locs  v=20 rf=1.3 buf=0: mean_eligible=2.6 min=0 max=7
+  th4 rest_locs  v=20 rf=1.3 buf=3: mean_eligible=1.8 min=0 max=5
+  th4 rest_locs  v=25 rf=1.0 buf=0: mean_eligible=5.1 min=0 max=11
+  th4 rest_locs  v=25 rf=1.0 buf=3: mean_eligible=3.5 min=0 max=8
+  th4 rest_locs  v=25 rf=1.3 buf=0: mean_eligible=3.5 min=0 max=9
+  th4 rest_locs  v=25 rf=1.3 buf=3: mean_eligible=2.5 min=0 max=6
+  th4 rest_locs  v=30 rf=1.0 buf=0: mean_eligible=6.8 min=1 max=14
+  th4 rest_locs  v=30 rf=1.0 buf=3: mean_eligible=4.7 min=0 max=10
+  th4 rest_locs  v=30 rf=1.3 buf=0: mean_eligible=4.5 min=0 max=10
+  th4 rest_locs  v=30 rf=1.3 buf=3: mean_eligible=3.4 min=0 max=8
+  th4 rest_locs  v=40 rf=1.0 buf=0: mean_eligible=8.8 min=3 max=15
+  th4 rest_locs  v=40 rf=1.0 buf=3: mean_eligible=7.1 min=2 max=14
+  th4 rest_locs  v=40 rf=1.3 buf=0: mean_eligible=7.0 min=1 max=14
+  th4 rest_locs  v=40 rf=1.3 buf=3: mean_eligible=4.9 min=1 max=11
+dist to centroid km: min 2.1 med 7.2 max 10.3
+prep min/med/max 10 18.0 30

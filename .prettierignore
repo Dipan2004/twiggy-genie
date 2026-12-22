@@ -1,0 +1,10 @@
+# preserved / untrusted / generated
+data/
+evidence/
+db/
+schema.sql
+docs/
+*.md
+pnpm-lock.yaml
+dist/
+tasks/

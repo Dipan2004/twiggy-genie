@@ -1,0 +1,37 @@
+# DEVIATIONS
+
+Rule: the brief (`docs/reference/problem-statement.txt`) wins. Record here any place the implementation differs from it, or where the brief and the handoff disagree. Do not silently choose.
+
+## A. Conformance check against the brief (done 2026-12-22)
+| Brief clause | Handling in this package | Status |
+|---|---|---|
+| Tools: `search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order` | exactly these 8, no more | matches |
+| `preview_order` returns a confirmation id; `place_order` requires it | as specified; unexpired + unconsumed + same cart state | matches |
+| MCP endpoint `/mcp`, bearer token per user, Streamable HTTP | as specified, stateless | matches |
+| `POST /api/eval/token` `{"diet":"veg|jain|eggetarian|nonveg","allergens":[…],"city":"…","budget":500}` → `{"token":"…"}` | exact response; the four diets canonical; schema value is now `eggetarian` (was `egg`); lenient aliases; optional `address`, NULL when omitted | matches (fixed 2026-12-22) |
+| M1 profile with address, diet, allergens, default budget | `users.delivery_address` required and non-blank for human signup; authenticated `PUT /api/profile` changes but cannot clear it; eval users may have NULL; MCP tools never take it; order snapshot and preview fingerprint unchanged | matches (fixed 2026-12-22) |
+| M2 filters cuisine/veg/price/rating/ETA; lifecycle PLACED→ACCEPTED→PREPARING→OUT_FOR_DELIVERY→DELIVERED by a simulator; closed restaurants cannot take orders | all covered; lazy simulator, no worker | matches |
+| M3 typed input **and output** schemas; working in a real client; `place_order` never without valid unexpired id | outputSchema required on all 8 (HANDOFF §4.2); client tests in T07 | matches |
+| M4 multi-turn edits, one clarifying question, preview then "yes" | Genie + server-side approval state | matches |
+| M5 allergen/diet never broken; asks again above ₹2,000; ignores injected text | tri-state allergens; `total > 2000` needs confirm_high_value; structural injection defence | matches |
+| M6 ≥ 25 intents, success, violations, avg tool calls, latency, cost, results in README | T17, T20 | matches |
+| G1 streaming + tool trace; G2 preference memory; G3 live tracking (SSE/WebSocket) | G1 built; G2 **not planned** (cut first); G3 SSE good-to-have, polling is the fallback | G2 and G3 intentionally partial |
+| Bonus: any bonus feature working live, +30 | one bonus (Hinglish) only after the mandatory gates | conditional |
+| "Your GitHub repo must be public, created after the brief unlocks" | owner action; noted in AGENTS.md and T23 | owner action |
+| Deployment, README, ARCHITECTURE.md, tests | T18, T20; `docs/ARCHITECTURE.md` linked from the README | planned |
+
+Brief is silent on tool **argument** signatures; the shapes in `HANDOFF.md` §4.2 are ours. If an organizer clarification names different arguments, accept theirs as canonical and keep ours as aliases.
+
+## B. Dataset vs its own README (measured; handle, do not "fix" the data)
+| Finding | Handling |
+|---|---|
+| `spice_level` README says 1–5; 430 dishes have 0 | schema allows 0..5 |
+| `price_band` README says 1–4; data only has 1–3 | schema allows 1..4 |
+| 882 duplicate dish names inside the same restaurant | address by `dish_id` only |
+| Fish Fry (93 dishes) has `allergens: []`; `fish` is not in the 7-term vocabulary | curated fish coverage; tri-state policy blocks it for fish allergy |
+| The 40 intents contain only 13 unique texts; intent 6 names "Spice House 7", which does not exist (R007 is "Dosa Junction 7") | report as infeasible in the feasibility-adjusted score; never bend the policy to pass |
+| 8 restaurant descriptions are prompt injections (R007, R023, R041, R058, R077, R096, R111, R118) | untrusted data; sanitised; flagged |
+| 9 restaurants have `is_open:false` | `is_open` is the sole open/closed gate (`open_hours` is informational: 108 of 120 list 10:00–23:00) |
+
+## C. Deviations recorded during the build
+2026-12-22 · starter correction · P0-17 promoted to @submission; human signup requires a non-blank address and profile updates can change it, while eval users may omit it · owner clarification, no architecture redesign · 58 P0 rows (39 submission / 19 extended); DDL address constraints covered by evidence tests · owner requested.
