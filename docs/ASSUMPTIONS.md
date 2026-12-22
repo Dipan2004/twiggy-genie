@@ -19,6 +19,7 @@ Every constant or interpretation not stated by the brief. Each must be echoed in
 | A11 | `place_order` requires `confirm_high_value=true` as the mechanical form of "asks again above ₹2,000"; Genie also asks in chat | interpretation of M5 | Assumed | `core/budget.ts` |
 | A12 | Preview TTL 300 s | judgment | Assumed | `PREVIEW_TTL_SECONDS` |
 | A13 | Profile budget (L1) is a hard cap for token holders; raising it is cookie-only | interpretation of "budget traps" | Assumed | `core/budget.ts` |
+| A14 | DB pool size defaults to 10 (`DB_POOL_MAX`); the migration runner takes one transaction-scoped advisory lock and tracks applied files in a `schema_migrations(name, checksum, applied_at)` table created by the runner, not by `schema.sql` | engineering default | Assumed | `packages/db` |
 
 Resolved by the brief: **A7** — the ₹2,000 rule is "above ₹2,000" (M5), implemented as `total > 2000`.
 
@@ -34,7 +35,7 @@ Resolved by the brief: **A7** — the ₹2,000 rule is "above ₹2,000" (M5), im
 | ID | Item | Resolved by |
 |---|---|---|
 | U1 | Real multi-connection concurrency (CAS race, deadlock freedom) — the DDL test is single-connection | T10, T19 |
-| U2 | The schema on Neon's Postgres 16/17 (tested on PGlite) | T01, T18 |
+| U2 | The schema on Neon's Postgres 16/17. T01: migration and `withTx` verified on real PostgreSQL 17.12 (embedded, multi-connection); **not yet on Neon itself** | T18 |
 | U3 | Official MCP TS SDK: stateless Streamable HTTP with a web-standard transport; behaviour for both protocol eras (legacy `initialize`, modern 2026-07-28) | T05, T07 |
 | U4 | Neon interactive transactions through the pooled/WebSocket driver; cold-start latency after idle | T05, T18 |
 | U5 | Sarvam: streaming tool-call deltas via the AI SDK provider; `parallel_tool_calls` behaviour; reasoning-token truncation | T14 |

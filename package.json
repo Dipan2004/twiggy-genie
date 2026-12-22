@@ -9,6 +9,7 @@
   "scripts": {
     "verify:dataset": "node scripts/run-python.mjs evidence/ontology_check.py data/twiggy_genie_v1",
     "bench:eta": "node scripts/run-python.mjs --out docs/eta-bench.md evidence/eta_bench.py data/twiggy_genie_v1",
+    "db:migrate": "pnpm --filter @twiggy/db build && node --env-file-if-exists=.env packages/db/dist/cli.js migrate",
     "test:ddl": "node evidence/ddl_test.mjs db/migrations/0001_init.sql",
     "check:schema": "node scripts/check-schema.mjs",
     "test": "vitest run",
