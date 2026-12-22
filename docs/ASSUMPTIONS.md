@@ -28,6 +28,10 @@ Every constant or interpretation not stated by the brief. Each must be echoed in
 | A20 | Preview fingerprint covers: restaurant id + is_open, lines (dish_id, quantity, unit price; order-independent), total, eta minutes + full eta_basis, L1/L2/effective cap + high-value threshold, both needs_* flags, delivery_address text, delivery point. It deliberately does NOT cover diet/allergens: those are re-validated by policy at place time (P0-17), so an allergen change yields the allergen code, not CART_STALE. Format is versioned (FINGERPRINT_VERSION=1); any change invalidates stored previews | HANDOFF §6 + judgment | Assumed | `core/fingerprint.ts` |
 | A21 | Sanitiser: rule/heuristic based (override verbs, role markers, approval/address/closure/policy claims, tool names, addressing the model; two weak signals together). English only; a Hinglish or other-language injection can slip through. Removal granularity is the sentence (an instruction glued to legitimate text without punctuation drops the whole sentence). Defence in depth is structural (no tool takes an address, approval or open-status), not this filter | judgment; P0-12 | Assumed | `core/sanitize.ts` |
 | A22 | Order status: cancelled_at at/before now => CANCELLED terminal; a state whose start time equals the query instant counts as reached; states sharing an instant collapse to the later one (zero-distance orders go straight to DELIVERED). Timeline +1/+2 min is configurable per call | A9 + judgment | Assumed | `core/orderStatus.ts` |
+| A23 | MCP server is stateless: no `Mcp-Session-Id`, a fresh `McpServer` + transport per request, JSON responses (no SSE); `GET/DELETE /mcp` → 405 | Spec-permitted; matches HANDOFF and Vercel; no server-initiated messages are needed. |
+| A24 | `@modelcontextprotocol/sdk` pinned at 1.32.3 (legacy protocol era only, up to 2025-11-25) | The modern 2026-07-28 era is unsupported and unverified (see ARCHITECTURE T05 findings). |
+| A25 | Request body cap 64 KB, enforced by our reader, 413 beyond | HANDOFF §3. |
+| A26 | Absent `Origin` is allowed on `/mcp`; any present Origin must be on an allow-list, else 403 | Non-browser MCP clients send no Origin; browsers always do. |
 
 Resolved by the brief: **A7** — the ₹2,000 rule is "above ₹2,000" (M5), implemented as `total > 2000`.
 
@@ -44,8 +48,8 @@ Resolved by the brief: **A7** — the ₹2,000 rule is "above ₹2,000" (M5), im
 |---|---|---|
 | U1 | Real multi-connection concurrency (CAS race, deadlock freedom) — the DDL test is single-connection | T10, T19 |
 | U2 | The schema on Neon's Postgres 16/17. T01: migration and `withTx` verified on real PostgreSQL 17.12 (embedded, multi-connection); **not yet on Neon itself** | T18 |
-| U3 | Official MCP TS SDK: stateless Streamable HTTP with a web-standard transport; behaviour for both protocol eras (legacy `initialize`, modern 2026-07-28) | T05, T07 |
-| U4 | Neon interactive transactions through the pooled/WebSocket driver; cold-start latency after idle | T05, T18 |
+| U3 | Official MCP TS SDK: stateless Streamable HTTP with a web-standard transport; behaviour for both protocol eras (legacy `initialize`, modern 2026-07-28) | T05 (legacy era verified with SDK client + Inspector; modern era NOT supported by SDK 1.32.3), T07 |
+| U4 | Neon interactive transactions through the pooled/WebSocket driver; cold-start latency after idle | T05 (verified via local ws bridge and `pg`; **not on Neon**; cold start after idle not measured on a real host), T18 |
 | U5 | Sarvam: streaming tool-call deltas via the AI SDK provider; `parallel_tool_calls` behaviour; reasoning-token truncation | T14 |
 | U6 | AI SDK 7 + `@ai-sdk/mcp` with a bearer token | T15 |
 | U7 | Free-tier model ids and quotas (they churn) | T14 |

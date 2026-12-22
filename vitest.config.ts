@@ -7,6 +7,7 @@ export default defineConfig({
     // Tests run against workspace sources, so no build is needed first.
     alias: {
       '@twiggy/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
+      '@twiggy/db': fileURLToPath(new URL('./packages/db/src/index.ts', import.meta.url)),
     },
   },
   test: {

@@ -61,6 +61,36 @@ Properties: one service layer so no adapter can bypass policy; the agent has no 
 ## 6. Decisions recorded during the build
 | Item | Decision | Evidence |
 |---|---|---|
-| Host | _filled by T05_ | |
-| MCP SDK variant / transport | _filled by T05_ | |
+| Host | **Vercel Hobby + Neon** remains the first choice (HANDOFF §10), **not yet deployed**: no Vercel/Neon credentials in this environment. Fallbacks in order: Render free + Neon + external pinger on `/healthz`, then Cloud Run. The spike runs unchanged as a plain Node process (the Render/Cloud Run shape) and is a pure `fetch(Request)->Response` Hono app (the Vercel shape). See *T05 findings* below | `apps/server/spike/`, local cold start 0.52 s to /healthz, 0.62 s to first DB tool call |
+| DB driver | `pg` on Node hosts; `@neondatabase/serverless` WebSocket `Pool` on Vercel; both behind `createPool`; interactive transactions via `withTx` only. Neon driver verified through a local ws bridge, **not** against Neon | `packages/db/test/neon.test.ts` (4 tests), `apps/server/spike/test/db.test.ts` |
+| MCP SDK variant / transport | `@modelcontextprotocol/sdk` **1.32.3** (pinned), `WebStandardStreamableHTTPServerTransport`, **stateless** (`sessionIdGenerator: undefined`), JSON response mode (`enableJsonResponse`), fresh `McpServer` + transport per request, behind Hono. **Legacy era only** (protocol up to 2025-11-25); the modern 2026-07-28 era is NOT supported by this SDK | `apps/server/spike/test/mcp.test.ts` (49 tests), Inspector CLI run |
 | Primary LLM | _filled by T14_ | |
+
+### T05 findings (MCP transport + hosting spike; code in `apps/server/spike/`, temporary)
+
+**Verified (real runs, 2026-12-22).**
+- Official SDK client (`Client` + `StreamableHTTPClientTransport`) and the MCP Inspector CLI both complete `initialize` → `tools/list` → `tools/call` against `/mcp` with a bearer token and **no `Mcp-Session-Id`** ever issued (P0-08a). `notifications/initialized` → 202. `tools/list` works with no prior `initialize`.
+- Versions negotiated exactly for 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05. An unknown or future version inside `initialize.params` is negotiated down to 2025-11-25 (spec behaviour).
+- Two server instances on different ports, requests alternated, all succeed (P0-08c).
+- Auth (P0-04): no/garbage/near-miss/expired/unknown token, wrong scheme, token in query string or cookie → 401 + `WWW-Authenticate: Bearer`, rejected before body parsing; tokens never logged or echoed.
+- Protocol errors (P0-53): malformed JSON → 400/-32700; body > 64 KB (declared or chunked) → 413; empty batch → 400; unsupported `MCP-Protocol-Version` → 400 listing supported versions; unknown method → -32601; wrong Content-Type → 415; GET/DELETE/PUT/PATCH → 405 + `Allow: POST`; evil Origin → 403, absent Origin allowed. No 5xx and no hang in any case. Tool exceptions surface as `isError:true` tool results; schema-invalid arguments (unknown key, wrong type) are rejected.
+- Session isolation: 40 interleaved calls from two users never cross identities; a client-supplied `Mcp-Session-Id` or hostile `user_id` argument has no effect.
+- DB through the shared `@twiggy/db` on real PostgreSQL 17: 20 parallel CAS → exactly 1 winner; 20 `FOR UPDATE` increments lose no update; `pg_advisory_xact_lock` serialises; rollback restores; 30 concurrent HTTP `spike_tx` calls got consecutive distinct values; the pool recovers after its backends are terminated; `pool.end()` leaves no backends; the Node entry exits cleanly on SIGTERM.
+- `/healthz` does not touch the DB (proxy pool counts zero uses).
+- Neon WebSocket `Pool` (via `createPool({driver:'neon'})`): commit, rollback, 20-way CAS with advisory lock, and connection close all work **through a local ws→TCP bridge**.
+- Local cold start (spawned Node 24 process): 520 ms to first `/healthz`, 620 ms to first DB tool call.
+
+**Not verified (do not claim).**
+1. **Modern 2026-07-28 era.** SDK 1.32.3 has no `server/discover` and rejects that protocol header (400). SDK v2 (2.6.0) contains 2026-07-28 types but still lists 2025-11-25 as its latest supported version; it was inspected statically in a scratch directory and never run. Decision: ship the legacy era (what current clients speak, per P0-08a); re-evaluate v2 in T07 only if a target client needs the modern handshake.
+2. **Neon itself**: TLS/SNI, the real pooler, real WebSocket latency, Postgres 16/17 differences (U2/U4 stay open until T18).
+3. **Any real deployment**: Vercel function limits, env vars on the host, HTTPS termination, real cold start after ≥31 min idle (target < 10 s; Neon resume plus function cold start). A Vercel entry (`export default app.fetch`-style) was not built or run.
+4. **Claude Code** and **AI SDK MCP client** rows (S1 rows 4, 5): not run. Inspector CLI (row 3) and the official SDK client were.
+5. Free-tier limits and availability through Jan 31 are the HANDOFF's [V] claims; I did not re-verify them online.
+6. SIGTERM handling on POSIX hosts: on Windows the signal kills the process abruptly; the graceful handler is untested here.
+
+**Findings worth acting on later.**
+- A 401 with `WWW-Authenticate: Bearer` makes the Inspector CLI attempt OAuth discovery (it aborts without a TTY). Clients may do the same. Acceptable (no OAuth is planned), but T07/T15 must check it does not stall AI SDK or Claude Code clients: rows 4 and 5 remain to run.
+- Request body must be read once by us (size cap) and handed to the transport as `parsedBody`; the transport's own `maxRequestBodySize` is not relied on.
+- Stateless means a new `McpServer` per request (tool registration cost is paid each time; measured negligible: 49 tests, sub-second).
+
+**Manual steps to deploy (no credentials here).** Neon: create project, copy the *pooled* connection string into `DATABASE_URL`, set `DB_DRIVER=neon`. Vercel: import repo, set `DATABASE_URL`, `DB_DRIVER=neon`, Node runtime (not Edge), expose `app.fetch` from an `api/` function. Render: Node web service, start `node apps/server/spike/main.ts` equivalent, `DB_DRIVER=pg`, external pinger on `/healthz` only (it never touches Neon). Measure the ≥31 min idle first request and record it here.
