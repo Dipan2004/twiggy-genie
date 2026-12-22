@@ -6,7 +6,8 @@
  */
 import { z } from 'zod';
 
-const posInt = z.number().int().positive();
+/** A42: positive integers are capped at the database's own integer limit (2,147,483,647), never beyond it. */
+const posInt = z.number().int().positive().max(2_147_483_647);
 
 // ───────────── inputs ─────────────
 export const searchRestaurantsIn = z.strictObject({
@@ -17,7 +18,7 @@ export const searchRestaurantsIn = z.strictObject({
   max_dish_price_inr: posInt.optional(),
   spice_min: z.number().int().min(0).max(5).optional(),
   dish_query: z.string().trim().min(1).max(200).optional(),
-  max_eta_minutes: posInt.max(1000).optional(),
+  max_eta_minutes: posInt.optional(),
   open_only: z.boolean().default(true),
   limit: z.number().int().min(1).max(20).default(10),
   include_ineligible: z.boolean().default(false),

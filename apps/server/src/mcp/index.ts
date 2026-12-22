@@ -45,6 +45,65 @@ const advertised = (strict: z.ZodType) => ({
   },
 });
 
+const KNOWN_TOOLS: ReadonlySet<string> = new Set(TOOL_NAMES);
+
+/**
+ * P0-53: an unknown tool name must be an HTTP 4xx JSON error, but SDK v2 answers handler-level errors in-band (HTTP 200),
+ * with no hook to change that. This is a deliberately narrow pre-dispatch check, run only AFTER origin and bearer auth.
+ * It intercepts ONE shape: a single JSON object `{jsonrpc:"2.0", id, method:"tools/call", params:{name:<string>}}` whose name is
+ * not one of our tools. Everything else (malformed JSON, arrays, notifications, other methods, odd shapes, bodies over the
+ * cap) goes to the SDK untouched. It reads a CLONE, at most MAX_BODY_BYTES, and looks at four fields; it is not a JSON-RPC parser.
+ */
+export async function unknownToolResponse(req: Request): Promise<Response | null> {
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > MAX_BODY_BYTES) return null; // the SDK answers 413
+  const reader = req.clone().body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  let msg: unknown;
+  try {
+    msg = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return null; // malformed: the SDK's own parse error
+  }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  const m = msg as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
+  const params = m.params as { name?: unknown } | null | undefined;
+  if (
+    m.jsonrpc !== '2.0' ||
+    m.method !== 'tools/call' ||
+    (typeof m.id !== 'string' && typeof m.id !== 'number') || // a notification has no id: not ours
+    !params ||
+    typeof params !== 'object' ||
+    typeof params.name !== 'string' ||
+    KNOWN_TOOLS.has(params.name)
+  )
+    return null;
+  return new Response(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: m.id,
+      error: {
+        code: -32602,
+        message: `Unknown tool. Available tools: ${TOOL_NAMES.join(', ')}.`,
+        data: { accepted_tools: TOOL_NAMES },
+      },
+    }),
+    { status: 400, headers: { 'content-type': 'application/json' } },
+  );
+}
+
 export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
   const all: ToolHandlers = { ...notImplemented(), ...handlers };
 
@@ -81,16 +140,22 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
     c.header('allow', 'POST');
     return c.json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST' } }, 405);
   });
-  app.post('/', originCheck(config), bearerAuth(pool, { scope: MCP_SCOPE }), (c) => {
-    const b = c.get('bearer');
-    return handler.fetch(c.req.raw, {
-      authInfo: {
-        token: '[redacted]',
-        clientId: b.user_id,
-        scopes: b.scopes,
-        extra: { tokenId: b.token_id },
-      },
-    });
-  });
+  app.post(
+    '/',
+    originCheck(config),
+    bearerAuth(pool, { scope: MCP_SCOPE }),
+    async (c, next) => (await unknownToolResponse(c.req.raw)) ?? next(), // after auth, before the SDK
+    (c) => {
+      const b = c.get('bearer');
+      return handler.fetch(c.req.raw, {
+        authInfo: {
+          token: '[redacted]',
+          clientId: b.user_id,
+          scopes: b.scopes,
+          extra: { tokenId: b.token_id },
+        },
+      });
+    },
+  );
   return { app, close: () => handler.close() };
 }

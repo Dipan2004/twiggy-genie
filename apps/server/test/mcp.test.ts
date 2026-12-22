@@ -239,15 +239,32 @@ describe.each(MODES)('real SDK v2 client, %s', (_n, mode, era) => {
     }
   });
 
-  it('an unknown tool is an in-band error result, never a 5xx or a hang', async () => {
-    const { client } = await connect(await mint(), mode);
+  it('an unknown tool is HTTP 400 with a JSON-RPC error and the client sees an error; a known tool works right after (P0-53)', async () => {
+    const token = await mint();
+    const seen: { status: number; body: string }[] = [];
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (i: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const r = await orig(i, init);
+      if (typeof init?.body === 'string' && init.body.includes('drop_database'))
+        seen.push({ status: r.status, body: await r.clone().text() });
+      return r;
+    }) as typeof fetch;
+    const { client } = await connect(token, mode);
     try {
-      const r = await client.callTool({ name: 'drop_database', arguments: {} }).then(
-        (x) => x,
-        (e: Error) => ({ threw: e.message }),
-      );
-      expect('threw' in r || (r as { isError?: boolean }).isError === true).toBe(true);
+      await expect(client.callTool({ name: 'drop_database', arguments: {} })).rejects.toThrow();
+      globalThis.fetch = orig;
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.status).toBe(400);
+      const body = JSON.parse(seen[0]!.body);
+      expect(body).toMatchObject({ jsonrpc: '2.0', error: { code: -32602 } });
+      expect(body.id).not.toBeNull();
+      expect(body.error.data.accepted_tools.slice().sort()).toEqual(EXPECTED);
+      expect(seen[0]!.body).not.toContain('drop_database'); // nothing the caller sent is echoed
+      const ok = await client.callTool({ name: 'view_cart', arguments: {} });
+      expect(ok.isError).toBeFalsy();
+      expect((await client.listTools()).tools).toHaveLength(8);
     } finally {
+      globalThis.fetch = orig;
       await client.close();
     }
   });
@@ -446,6 +463,157 @@ describe('malformed requests and HTTP behaviour', () => {
     for (const mode of ['legacy', 'auto'] as Mode[]) {
       const { client } = await connect(t, mode);
       expect((await client.listTools()).tools).toHaveLength(8);
+      await client.close();
+    }
+  });
+});
+
+describe('unknown-tool pre-dispatch check: scope and ordering (P0-53)', () => {
+  const callBody = (name: unknown, id: unknown = 7) =>
+    JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } });
+  const ours = (r: { text: string }) => r.text.includes('accepted_tools');
+
+  it('intercepts exactly a well-formed tools/call for an unknown name, preserving the id (number or string)', async () => {
+    const t = await mint();
+    for (const id of [7, 0, 'req-abc']) {
+      const r = await raw({ token: t, body: callBody('nope', id) });
+      expect(r.status).toBe(400);
+      expect(r.headers.get('content-type')).toMatch(/^application\/json/);
+      expect(JSON.parse(r.text)).toMatchObject({ jsonrpc: '2.0', id, error: { code: -32602 } });
+    }
+  });
+  it('does NOT intercept known tools, notifications, other methods, odd shapes, arrays or malformed JSON', async () => {
+    const t = await mint();
+    const pass: [string, string][] = [
+      ['known tool', callBody('view_cart')],
+      [
+        'notification (no id)',
+        JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', params: { name: 'nope' } }),
+      ],
+      ['null id', callBody('nope', null)],
+      [
+        'other method',
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { name: 'nope' } }),
+      ],
+      ['non-string name', callBody(42)],
+      ['missing name', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {} })],
+      ['missing params', JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call' })],
+      [
+        'wrong jsonrpc',
+        JSON.stringify({ jsonrpc: '1.0', id: 1, method: 'tools/call', params: { name: 'nope' } }),
+      ],
+      ['batch array', '[' + callBody('nope') + ']'],
+      ['malformed json', '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope"'],
+      ['not an object', '"tools/call"'],
+    ];
+    for (const [name, body] of pass) {
+      const r = await raw({ token: t, body });
+      expect(ours(r), name).toBe(false);
+      expect(r.status, name).toBeLessThan(500);
+    }
+    expect((await raw({ token: t, body: '{"jsonrpc":' })).status).toBe(400); // the SDK's own parse error, as before
+  });
+  it('authentication and Origin come first: an unauthenticated or foreign-origin unknown-tool call is 401/403, never 400', async () => {
+    const t = await mint();
+    expect((await raw({ body: callBody('nope') })).status).toBe(401);
+    expect((await raw({ token: 'garbage-token-value-123', body: callBody('nope') })).status).toBe(
+      401,
+    );
+    await h.pool.query(
+      "UPDATE api_tokens SET expires_at = now() - interval '1 second' WHERE token_hash = $1",
+      [sha256(t)],
+    );
+    expect((await raw({ token: t, body: callBody('nope') })).status).toBe(401);
+    const t2 = await mint();
+    expect(
+      (
+        await raw({
+          token: t2,
+          body: callBody('nope'),
+          headers: { origin: 'https://evil.example' },
+        })
+      ).status,
+    ).toBe(403);
+    // and a wrong-scope token is 403 before the body is looked at
+    const t3 = await mint();
+    await h.pool.query(
+      "UPDATE api_tokens SET scopes = ARRAY['other:scope'] WHERE token_hash = $1",
+      [sha256(t3)],
+    );
+    expect((await raw({ token: t3, body: callBody('nope') })).status).toBe(403);
+  });
+  it('the size cap is untouched: an oversize unknown-tool call is the SDK 413, declared or chunked', async () => {
+    const t = await mint();
+    const big = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'nope', arguments: { pad: 'x'.repeat(70_000) } },
+    });
+    const declared = await raw({ token: t, body: big });
+    expect(declared.status).toBe(413);
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        const bytes = new TextEncoder().encode(big);
+        for (let i = 0; i < bytes.length; i += 8192) c.enqueue(bytes.slice(i, i + 8192));
+        c.close();
+      },
+    });
+    const chunked = await fetch(`${url}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${t}`,
+      },
+      body: stream,
+      duplex: 'half',
+    } as RequestInit);
+    expect(chunked.status).toBe(413);
+    await chunked.text();
+    // a just-under-the-cap unknown-tool call is still answered by us (the check reads up to the cap)
+    const near = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'nope', arguments: { pad: 'x'.repeat(60_000) } },
+    });
+    expect((await raw({ token: t, body: near })).status).toBe(400);
+  });
+  it('a rejected call leaks no token, user id or caller-supplied text, writes no tool_audit row, and logs nothing sensitive', async () => {
+    const t = await mint();
+    const uid = await userOf(t);
+    const before = (await h.pool.query('SELECT count(*)::int n FROM tool_audit')).rows[0].n;
+    const r = await raw({ token: t, body: callBody('SECRET-NAME-xyz') });
+    expect(r.status).toBe(400);
+    for (const leak of [t, t.slice(8), uid, 'SECRET-NAME-xyz']) expect(r.text).not.toContain(leak);
+    expect((await h.pool.query('SELECT count(*)::int n FROM tool_audit')).rows[0].n).toBe(before);
+    expect(h.logs.join('\n')).not.toContain('SECRET-NAME-xyz');
+  });
+});
+
+describe('input bounds (A42)', () => {
+  it('numeric inputs are capped at the database integer limit; max_eta_minutes has no invented bound', async () => {
+    const { client } = await connect(await mint(), 'legacy');
+    try {
+      const code = async (tool: string, args: Record<string, unknown>) =>
+        (
+          (await client.callTool({ name: tool, arguments: args })).structuredContent as {
+            error: { code: string };
+          }
+        ).error.code;
+      expect(await code('search_restaurants', { max_eta_minutes: 5000 })).toBe('NOT_IMPLEMENTED'); // valid: reaches the service
+      expect(await code('search_restaurants', { max_dish_price_inr: 2_147_483_648 })).toBe(
+        'VALIDATION',
+      );
+      expect(await code('preview_order', { max_total_inr: 2_147_483_648 })).toBe('VALIDATION');
+      expect(await code('preview_order', { max_total_inr: 2_147_483_647 })).toBe('NOT_IMPLEMENTED');
+      expect(await code('search_restaurants', { query: '   ' })).toBe('VALIDATION'); // blank after trim
+      expect(await code('search_restaurants', { query: 'x'.repeat(201) })).toBe('VALIDATION');
+      expect(await code('search_restaurants', { limit: 0 })).toBe('VALIDATION');
+      expect(await code('search_restaurants', { limit: 21 })).toBe('VALIDATION');
+      expect(await code('place_order', { confirmation_id: 'x'.repeat(201) })).toBe('VALIDATION');
+    } finally {
       await client.close();
     }
   });
