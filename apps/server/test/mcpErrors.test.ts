@@ -132,7 +132,7 @@ describe.each([
   it('an unbuilt tool answers NOT_IMPLEMENTED as a result, and a known tool still works afterwards', async () => {
     const c = await connect(await token(), mode);
     try {
-      const r = await c.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D0001' } });
+      const r = await c.callTool({ name: 'preview_order', arguments: {} });
       expect(r.structuredContent).toMatchObject({ error: { code: 'NOT_IMPLEMENTED' } });
       expect(
         (await c.callTool({ name: 'get_menu', arguments: { restaurant_id: 'R001' } })).isError,

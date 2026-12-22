@@ -9,6 +9,7 @@ import { errorBody, HttpError } from './http.js';
 import { mcpRoutes } from './mcp/index.js';
 import { authRoutes } from './routes/auth.js';
 import { evalTokenRoutes } from './routes/evalToken.js';
+import { cartRoutes } from './routes/cart.js';
 import { profileRoutes } from './routes/profile.js';
 
 export interface AppDeps {
@@ -74,6 +75,7 @@ export function createApp({
   app.route('/api/eval/token', evalTokenRoutes(pool, config));
   app.route('/api/auth', authRoutes(pool, config, hasher));
   app.route('/api/profile', profileRoutes(pool, config));
+  app.route('/api/cart', cartRoutes(pool));
 
   app.notFound((c) => c.json(errorBody('NOT_FOUND', 'No such route'), 404));
   app.onError((err, c) => {

@@ -40,9 +40,16 @@ const handlers: Partial<ToolHandlers> = {
       items: [],
       subtotal_inr: 0,
       order_cap_inr: null,
+      effective_cap_inr: null,
       version: 0,
     },
+    untrusted: true,
+    untrusted_fields: [],
   }),
+  // T09 made add_to_cart real; this stub keeps the T07 audit/redaction assertions independent of the cart service
+  add_to_cart: async () => {
+    throw new McpToolError('NOT_IMPLEMENTED', 'stub');
+  },
   get_menu: async () => {
     throw new Error(
       'SELECT * FROM secret_table failed at postgres://user:hunter2@db/prod tg_eval_LEAK',

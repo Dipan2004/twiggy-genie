@@ -10,8 +10,10 @@ import type { Logger } from 'pino';
 import type { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { bearerAuth, originCheck, type Env } from '../middleware/auth.js';
+import { addToCartTool } from './tools/addToCart.js';
 import { getMenuTool } from './tools/getMenu.js';
 import { searchRestaurantsTool } from './tools/searchRestaurants.js';
+import { viewCartTool } from './tools/viewCart.js';
 import {
   notImplemented,
   run,
@@ -113,6 +115,8 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
     ...notImplemented(),
     search_restaurants: searchRestaurantsTool(catalog),
     get_menu: getMenuTool(catalog),
+    add_to_cart: addToCartTool(),
+    view_cart: viewCartTool(),
     ...handlers,
   };
 

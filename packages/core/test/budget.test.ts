@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_HIGH_VALUE_THRESHOLD_INR,
   checkConfirmations,
+  classifyCapChange,
   evaluateBudget,
   formatInr,
   highValueThresholdFromEnv,
@@ -340,5 +341,20 @@ describe('checkConfirmations (place_order flags vs what the preview asked for)',
     expect(
       checkConfirmations(needs(true, true), { confirm_over_budget: true, confirm_high_value: v }),
     ).toMatchObject({ code: 'VALIDATION' });
+  });
+});
+
+describe('classifyCapChange (the one definition of a raise)', () => {
+  it.each([
+    [null, null, 500, 'LOWERED'], // first cap on an uncapped order
+    [null, 400, 500, 'RAISED'], // above the profile budget
+    [null, 400, 400, 'LOWERED'],
+    [null, 400, 300, 'LOWERED'],
+    [300, 400, 350, 'RAISED'], // the previous order cap wins over the profile budget
+    [300, 400, 300, 'UNCHANGED'],
+    [500, null, 200, 'LOWERED'],
+    [500, null, 501, 'RAISED'],
+  ] as const)('previous %s, profile %s, next %s => %s', (prev, l1, next, want) => {
+    expect(classifyCapChange(prev, l1, next)).toBe(want);
   });
 });

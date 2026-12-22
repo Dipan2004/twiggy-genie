@@ -104,17 +104,24 @@ const cart = z.strictObject({
     z.strictObject({
       dish_id: z.string(),
       name: z.string(),
+      beneficiary: z.string(),
       quantity: z.number().int(),
       unit_price_inr: z.number().int(),
       line_total_inr: z.number().int(),
+      /** Re-checked against the CURRENT profile and open status on every read; a blocked line cannot be previewed. */
+      eligible: z.boolean(),
+      blocked_reasons: z.array(z.string()),
     }),
   ),
   subtotal_inr: z.number().int(),
   order_cap_inr: z.number().int().nullable(),
+  /** order_cap_inr ?? profile budget ?? null: the limit total_inr can never exceed. */
+  effective_cap_inr: z.number().int().nullable(),
   version: z.number().int(),
 });
-export const addToCartOut = z.strictObject({ cart, idempotent_replay: z.boolean() });
-export const viewCartOut = z.strictObject({ cart });
+const cartText = { untrusted: z.literal(true), untrusted_fields: z.array(z.string()) };
+export const addToCartOut = z.strictObject({ cart, idempotent_replay: z.boolean(), ...cartText });
+export const viewCartOut = z.strictObject({ cart, ...cartText });
 export const previewOrderOut = z.strictObject({
   confirmation_id: z.string(),
   expires_at: z.string(),
