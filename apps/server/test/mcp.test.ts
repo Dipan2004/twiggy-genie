@@ -160,7 +160,7 @@ describe.each(MODES)('real SDK v2 client, %s', (_n, mode, era) => {
       expect((ok.structuredContent as { cart: { cart_id: string } }).cart.cart_id).toBe(
         await userOf(token),
       );
-      const ni = await client.callTool({ name: 'search_restaurants', arguments: {} });
+      const ni = await client.callTool({ name: 'preview_order', arguments: {} });
       expect(ni.isError).toBe(true);
       expect((ni.structuredContent as { error: { code: string } }).error).toMatchObject({
         code: 'NOT_IMPLEMENTED',
@@ -594,15 +594,15 @@ describe('unknown-tool pre-dispatch check: scope and ordering (P0-53)', () => {
 
 describe('input bounds (A42)', () => {
   it('numeric inputs are capped at the database integer limit; max_eta_minutes has no invented bound', async () => {
-    const { client } = await connect(await mint(), 'legacy');
+    const { client } = await connect(await mint({ diet: 'veg', city: 'Bengaluru' }), 'legacy');
     try {
       const code = async (tool: string, args: Record<string, unknown>) =>
         (
           (await client.callTool({ name: tool, arguments: args })).structuredContent as {
-            error: { code: string };
+            error?: { code: string };
           }
-        ).error.code;
-      expect(await code('search_restaurants', { max_eta_minutes: 5000 })).toBe('NOT_IMPLEMENTED'); // valid: reaches the service
+        ).error?.code ?? 'OK';
+      expect(await code('search_restaurants', { max_eta_minutes: 5000 })).toBe('OK'); // valid: reaches the service
       expect(await code('search_restaurants', { max_dish_price_inr: 2_147_483_648 })).toBe(
         'VALIDATION',
       );

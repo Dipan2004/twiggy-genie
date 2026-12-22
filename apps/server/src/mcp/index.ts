@@ -10,6 +10,8 @@ import type { Logger } from 'pino';
 import type { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { bearerAuth, originCheck, type Env } from '../middleware/auth.js';
+import { getMenuTool } from './tools/getMenu.js';
+import { searchRestaurantsTool } from './tools/searchRestaurants.js';
 import {
   notImplemented,
   run,
@@ -105,7 +107,14 @@ export async function unknownToolResponse(req: Request): Promise<Response | null
 }
 
 export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
-  const all: ToolHandlers = { ...notImplemented(), ...handlers };
+  // implemented services first, then whatever the caller injects (tests), over the NOT_IMPLEMENTED boundary
+  const catalog = { pool, eta: config.eta };
+  const all: ToolHandlers = {
+    ...notImplemented(),
+    search_restaurants: searchRestaurantsTool(catalog),
+    get_menu: getMenuTool(catalog),
+    ...handlers,
+  };
 
   const buildServer = (ctx: McpRequestContext): McpServer => {
     const userId = ctx.authInfo?.clientId;

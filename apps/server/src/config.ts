@@ -1,5 +1,7 @@
 /** Server configuration from the environment. Every value has a documented default (docs/ASSUMPTIONS.md). */
 
+import { etaConfigFromEnv, type EtaConfig } from '@twiggy/core';
+
 /**
  * How the client IP is established (F1). The leftmost X-Forwarded-For entry is NEVER used: any client can set it.
  *   none        ignore all forwarding headers; use the TCP peer address (a Node server that faces clients directly)
@@ -32,6 +34,8 @@ export interface ServerConfig {
   /** A34: password hashes running at once / allowed to wait; beyond that => 429. */
   hashMaxInFlight: number;
   hashMaxQueue: number;
+  /** A2-A5: ETA constants (ETA_PREP_MODE, ETA_SPEED_KMH, ETA_ROAD_FACTOR, ETA_BUFFER_MIN). */
+  eta: EtaConfig;
   /** F1: how the client IP is established. */
   trustProxy: TrustProxy;
   /** S1: Secure cookies (default true everywhere except a localhost origin). */
@@ -101,6 +105,7 @@ export function loadServerConfig(
     signupIpLimit: int(env.SIGNUP_IP_LIMIT, 20, 'SIGNUP_IP_LIMIT', 1, 1_000_000),
     hashMaxInFlight: int(env.HASH_MAX_INFLIGHT, 4, 'HASH_MAX_INFLIGHT', 1, 16),
     hashMaxQueue: int(env.HASH_MAX_QUEUE, 16, 'HASH_MAX_QUEUE', 0, 1000),
+    eta: etaConfigFromEnv(env),
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     secureCookies: bool(env.COOKIE_SECURE, 'COOKIE_SECURE') ?? !local,
     allowedOrigins: [...new Set(origins)],
