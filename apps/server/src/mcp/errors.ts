@@ -1,0 +1,72 @@
+/** MCP tool error contract (HANDOFF §4.2): failures are `isError` results with `structuredContent.error`. */
+
+export const ERROR_CODES = [
+  'ALLERGEN_BLOCKED',
+  'ALLERGEN_UNVERIFIABLE',
+  'DIET_CONFLICT',
+  'RESTAURANT_CLOSED',
+  'CROSS_RESTAURANT',
+  'BLOCKED_BY_CAP',
+  'OVER_BUDGET_CONFIRMATION_REQUIRED',
+  'HIGH_VALUE_CONFIRMATION_REQUIRED',
+  'CONFIRMATION_REQUIRED',
+  'NOT_FOUND',
+  'PREVIEW_EXPIRED',
+  'PREVIEW_SUPERSEDED',
+  'CART_STALE',
+  'NOT_CANCELLABLE',
+  'VALIDATION',
+  'RATE_LIMITED',
+  // Added in T07 (docs/DEVIATIONS.md): the stable list has no code for "service not built yet" or "our bug".
+  'NOT_IMPLEMENTED',
+  'INTERNAL',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export interface ToolErrorBody {
+  code: ErrorCode;
+  message: string;
+  retryable: boolean;
+  suggestion?: string;
+  details?: Record<string, unknown>;
+}
+
+/** Thrown by tool services. `message`, `suggestion` and `details` reach the caller: never put secrets or other users' data in them. */
+export class McpToolError extends Error {
+  readonly body: ToolErrorBody;
+  constructor(
+    code: ErrorCode,
+    message: string,
+    opts: { retryable?: boolean; suggestion?: string; details?: Record<string, unknown> } = {},
+  ) {
+    super(message);
+    this.name = 'McpToolError';
+    this.body = {
+      code,
+      message,
+      retryable: opts.retryable ?? false,
+      ...(opts.suggestion ? { suggestion: opts.suggestion } : {}),
+      ...(opts.details ? { details: opts.details } : {}),
+    };
+  }
+}
+
+export interface ToolErrorResult {
+  isError: true;
+  content: { type: 'text'; text: string }[];
+  structuredContent: { error: ToolErrorBody };
+  [key: string]: unknown;
+}
+
+export function errorResult(body: ToolErrorBody): ToolErrorResult {
+  const text = `${body.code}: ${body.message}${body.suggestion ? ` ${body.suggestion}` : ''}`;
+  return { isError: true, content: [{ type: 'text', text }], structuredContent: { error: body } };
+}
+
+/** What every unexpected exception becomes: nothing from the original error (SQL, paths, tokens) is passed on. */
+export const internalError = (): ToolErrorBody => ({
+  code: 'INTERNAL',
+  message: 'The server could not complete this request.',
+  retryable: true,
+  suggestion: 'Retry once; if it keeps failing, stop and tell the user.',
+});

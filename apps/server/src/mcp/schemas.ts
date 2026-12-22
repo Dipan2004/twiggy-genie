@@ -1,0 +1,132 @@
+/**
+ * The eight MCP tools: strict Zod input AND output schemas (HANDOFF §4.2). One definition feeds the advertised JSON
+ * Schema (additionalProperties:false) and the runtime validation. No input has user_id, an address or approval state.
+ * (Lives in the server, not packages/core, because core has no zod dependency; see docs/DEVIATIONS.md.)
+ * Output shapes are the T07 boundary: the owning tasks (T08 catalog, T09 cart, T10 orders, T11 tracking) may add fields.
+ */
+import { z } from 'zod';
+
+const posInt = z.number().int().positive();
+
+// ───────────── inputs ─────────────
+export const searchRestaurantsIn = z.strictObject({
+  query: z.string().trim().min(1).max(200).optional(),
+  cuisine: z.string().trim().min(1).max(60).optional(),
+  veg_only: z.boolean().optional(),
+  min_rating: z.number().min(0).max(5).optional(),
+  max_dish_price_inr: posInt.optional(),
+  spice_min: z.number().int().min(0).max(5).optional(),
+  dish_query: z.string().trim().min(1).max(200).optional(),
+  max_eta_minutes: posInt.max(1000).optional(),
+  open_only: z.boolean().default(true),
+  limit: z.number().int().min(1).max(20).default(10),
+  include_ineligible: z.boolean().default(false),
+});
+export const getMenuIn = z.strictObject({
+  restaurant_id: z.string().regex(/^R\d{3}$/),
+  include_ineligible: z.boolean().default(false),
+});
+export const addToCartIn = z.strictObject({
+  dish_id: z.string().regex(/^D\d{4}$/),
+  quantity: z.number().int().min(1).max(20).default(1),
+  mode: z.enum(['increment', 'set', 'remove']).default('increment'),
+  replace_cart: z.boolean().default(false),
+  order_cap_inr: posInt.optional(),
+  request_id: z.string().min(8).max(80).optional(),
+  beneficiary: z.string().max(40).optional(),
+});
+export const viewCartIn = z.strictObject({});
+export const previewOrderIn = z.strictObject({ max_total_inr: posInt.optional() });
+export const placeOrderIn = z.strictObject({
+  confirmation_id: z.string().min(1).max(200),
+  confirm_over_budget: z.boolean().optional(),
+  confirm_high_value: z.boolean().optional(),
+});
+export const trackOrderIn = z.strictObject({ order_id: z.uuid().optional() });
+export const cancelOrderIn = z.strictObject({
+  order_id: z.uuid(),
+  reason: z.string().max(200).optional(),
+});
+
+// ───────────── outputs ─────────────
+const etaBasis = z.record(z.string(), z.unknown());
+const restaurant = z.strictObject({
+  restaurant_id: z.string(),
+  name: z.string(),
+  cuisines: z.array(z.string()),
+  rating: z.number(),
+  is_open: z.boolean(),
+  eta_minutes: z.number().int().nullable(),
+  eta_basis: etaBasis.nullable(),
+  eligible: z.boolean(),
+  blocked_reasons: z.array(z.string()),
+});
+const dish = z.strictObject({
+  dish_id: z.string(),
+  name: z.string(),
+  price_inr: z.number().int(),
+  veg: z.boolean(),
+  spice_level: z.number().int(),
+  eligible: z.boolean(),
+  blocked_reasons: z.array(z.string()),
+});
+const hidden = {
+  hidden_ineligible_count: z.number().int().min(0),
+  hidden_summary: z.string(),
+};
+export const searchRestaurantsOut = z.strictObject({ restaurants: z.array(restaurant), ...hidden });
+export const getMenuOut = z.strictObject({
+  restaurant: restaurant,
+  dishes: z.array(dish),
+  ...hidden,
+});
+
+const cart = z.strictObject({
+  cart_id: z.string().nullable(),
+  restaurant_id: z.string().nullable(),
+  items: z.array(
+    z.strictObject({
+      dish_id: z.string(),
+      name: z.string(),
+      quantity: z.number().int(),
+      unit_price_inr: z.number().int(),
+      line_total_inr: z.number().int(),
+    }),
+  ),
+  subtotal_inr: z.number().int(),
+  order_cap_inr: z.number().int().nullable(),
+  version: z.number().int(),
+});
+export const addToCartOut = z.strictObject({ cart, idempotent_replay: z.boolean() });
+export const viewCartOut = z.strictObject({ cart });
+export const previewOrderOut = z.strictObject({
+  confirmation_id: z.string(),
+  expires_at: z.string(),
+  total_inr: z.number().int(),
+  effective_cap_inr: z.number().int().nullable(),
+  delivery_address: z.string(),
+  eta_minutes: z.number().int(),
+  eta_basis: etaBasis,
+  requires_over_budget_confirmation: z.boolean(),
+  requires_high_value_confirmation: z.boolean(),
+  cart,
+});
+const orderStatus = z.string();
+export const placeOrderOut = z.strictObject({
+  order_id: z.uuid(),
+  status: orderStatus,
+  total_inr: z.number().int(),
+  eta_minutes: z.number().int(),
+  idempotent_replay: z.boolean(),
+});
+export const trackOrderOut = z.strictObject({
+  order_id: z.uuid(),
+  status: orderStatus,
+  eta_minutes: z.number().int().nullable(),
+  history: z.array(z.strictObject({ status: orderStatus, at: z.string() })),
+});
+export const cancelOrderOut = z.strictObject({
+  order_id: z.uuid(),
+  status: orderStatus,
+  cancelled: z.boolean(),
+});

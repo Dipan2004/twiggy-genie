@@ -3,6 +3,7 @@ import { createPool, importDataset, loadDataset, migrate, type Pool } from '@twi
 import pino from 'pino';
 import { startTestServer, type TestServer } from '../../../packages/db/test/pgServer.ts';
 import { createApp } from '../src/app.ts';
+import type { ToolHandlers } from '../src/mcp/registry.ts';
 import { bearerAuth } from '../src/middleware/auth.ts';
 import { loadServerConfig, type ServerConfig } from '../src/config.ts';
 
@@ -17,7 +18,10 @@ export interface Harness {
 let server: TestServer | undefined;
 let seeded: Awaited<ReturnType<typeof loadDataset>> | undefined;
 
-export async function harness(env: Record<string, string> = {}): Promise<Harness> {
+export async function harness(
+  env: Record<string, string> = {},
+  handlers?: Partial<ToolHandlers>,
+): Promise<Harness> {
   server ??= await startTestServer();
   const pool = await createPool({
     connectionString: await server.newDatabase(),
@@ -34,7 +38,7 @@ export async function harness(env: Record<string, string> = {}): Promise<Harness
     SIGNUP_IP_LIMIT: '100000',
     ...env,
   });
-  const app = createApp({ pool, config, logger });
+  const app = createApp({ pool, config, logger, handlers });
   // Test-only probe of the bearer plane (T07 mounts the same middleware on /mcp).
   app.get('/_test/bearer', bearerAuth(pool), (c) => c.json({ user_id: c.get('userId') }));
   app.get('/_test/bearer-scoped', bearerAuth(pool, { scope: 'admin:x' }), (c) =>

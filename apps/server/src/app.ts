@@ -3,8 +3,10 @@ import { Hono } from 'hono';
 import type { Logger } from 'pino';
 import { createHasher, type Hasher } from './auth/hasher.js';
 import { allow, cleanup } from './auth/store.js';
+import type { ToolHandlers } from './mcp/registry.js';
 import type { ServerConfig } from './config.js';
 import { errorBody, HttpError } from './http.js';
+import { mcpRoutes } from './mcp/index.js';
 import { authRoutes } from './routes/auth.js';
 import { evalTokenRoutes } from './routes/evalToken.js';
 import { profileRoutes } from './routes/profile.js';
@@ -15,18 +17,24 @@ export interface AppDeps {
   logger: Logger;
   /** Tests inject a small gate; production builds one from the config. */
   hasher?: Hasher;
+  /** MCP tool services (T08-T11). Missing tools answer NOT_IMPLEMENTED. */
+  handlers?: Partial<ToolHandlers>;
 }
 
 /**
  * REST app for the auth/profile plane (T06). /mcp arrives in T07 and will reuse `bearerAuth`.
  * Logging: method, path (never the query string), status, user id. Never headers, cookies, bodies or tokens.
  */
+/** The Hono app plus `close()` for the MCP handler (call on shutdown). */
+export type App = Hono & { close(): Promise<void> };
+
 export function createApp({
   pool,
   config,
   logger,
   hasher = createHasher(config.hashMaxInFlight, config.hashMaxQueue),
-}: AppDeps): Hono {
+  handlers,
+}: AppDeps): App {
   const app = new Hono();
   let lastCleanupAttempt = 0;
 
@@ -60,6 +68,9 @@ export function createApp({
     }
   });
 
+  const mcp = mcpRoutes({ pool, config, logger, handlers });
+  app.route('/mcp', mcp.app);
+
   app.route('/api/eval/token', evalTokenRoutes(pool, config));
   app.route('/api/auth', authRoutes(pool, config, hasher));
   app.route('/api/profile', profileRoutes(pool, config));
@@ -73,5 +84,5 @@ export function createApp({
     logger.error({ err: err.message, path: new URL(c.req.url).pathname }, 'unhandled error'); // message only
     return c.json(errorBody('INTERNAL', 'Internal error'), 500);
   });
-  return app;
+  return Object.assign(app, { close: mcp.close });
 }

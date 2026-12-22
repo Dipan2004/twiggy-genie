@@ -12,6 +12,13 @@ const app = createApp({ pool: await getPool(), config: loadServerConfig(), logge
 const server = serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }, (i) =>
   logger.info({ port: i.port }, 'listening'),
 );
-const stop = () => server.close(() => void closePool().finally(() => process.exit(0)));
+const stop = () =>
+  server.close(
+    () =>
+      void app
+        .close()
+        .then(() => closePool())
+        .finally(() => process.exit(0)),
+  );
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
