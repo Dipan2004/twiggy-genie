@@ -67,7 +67,7 @@ describe('signup: success', () => {
       home_lat: 12.9352,
       home_lng: 77.6245,
     });
-    expect(JSON.stringify(r.json)).not.toMatch(/password|scrypt/);
+    expect(JSON.stringify(r.json)).not.toMatch(/password|argon2/);
     expect(r.json.csrf_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
     // GET returns exactly what was stored
@@ -84,13 +84,14 @@ describe('signup: success', () => {
     const setCookie = r.headers.get('set-cookie')!;
     expect(setCookie).toMatch(/^tg_session=[A-Za-z0-9_-]{43};/);
     expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/Secure/i); // S1: Secure by default (no APP_ORIGIN => not a localhost origin)
     expect(setCookie).toMatch(/SameSite=Lax/i);
     expect(setCookie).toMatch(/Path=\//);
     expect(setCookie).toMatch(/Max-Age=604800/); // 7 days (A27)
     const sid = sessionCookie(r)!;
     const row = (await h.pool.query('SELECT password_hash FROM users WHERE email = $1', [e]))
       .rows[0];
-    expect(row.password_hash).toMatch(/^scrypt\$/);
+    expect(row.password_hash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
     expect(row.password_hash).not.toContain('unique-pass-phrase-77');
     const sess = (
       await h.pool.query('SELECT id_hash, csrf_hash FROM web_sessions WHERE id_hash = $1', [
@@ -259,12 +260,12 @@ describe('signup: other invalid input is a 400 (never 5xx), and passwords are va
 
 describe('signup rate limit', () => {
   it('limits signups per client IP per hour (429 + Retry-After) without affecting a different IP', async () => {
-    const hl = await harness({ SIGNUP_IP_LIMIT: '3' });
+    const hl = await harness({ SIGNUP_IP_LIMIT: '3', TRUST_PROXY: 'vercel' });
     try {
       const go = (ip: string) =>
         call(hl, 'POST', '/api/auth/signup', {
           body: goodSignup({ email: email() }),
-          headers: { 'x-forwarded-for': ip },
+          headers: { 'x-vercel-forwarded-for': ip },
         });
       const codes: number[] = [];
       for (let i = 0; i < 4; i++) codes.push((await go('203.0.113.9')).status);
@@ -285,7 +286,7 @@ describe('login', () => {
     });
     expect(r.status).toBe(200);
     expect(r.json.user.email).toBe(e);
-    expect(JSON.stringify(r.json)).not.toMatch(/password|scrypt/);
+    expect(JSON.stringify(r.json)).not.toMatch(/password|argon2/);
     const sid = sessionCookie(r)!;
     expect((await call(h, 'GET', '/api/profile', { cookie: sid })).status).toBe(200);
   });
@@ -323,34 +324,134 @@ describe('login', () => {
     });
     expect(r.status).toBe(401);
   });
-  it('is rate limited per account: 10 attempts per window, then 429 with Retry-After; other accounts unaffected', async () => {
+  it('counts only FAILURES (L1): 20 successful logins never trip the limit, and a success refunds', async () => {
     const e = email();
     await signup(h, { email: e, password: 'right-password-1' });
-    const other = email();
-    await signup(h, { email: other, password: 'right-password-1' });
+    for (let i = 0; i < 20; i++)
+      expect(
+        (
+          await call(h, 'POST', '/api/auth/login', {
+            body: { email: e, password: 'right-password-1' },
+          })
+        ).status,
+      ).toBe(200);
+  });
+  it('blocks a failing (email, ip) pair after 5 failures: 429 + Retry-After, even for the right password', async () => {
+    const e = email();
+    const hp = await harness({ TRUST_PROXY: 'vercel' });
+    const ip = { 'x-vercel-forwarded-for': '198.51.100.3' };
+    await signup(hp, { email: e, password: 'right-password-1' });
     const codes: number[] = [];
-    for (let i = 0; i < 11; i++)
+    for (let i = 0; i < 6; i++)
       codes.push(
+        (
+          await call(hp, 'POST', '/api/auth/login', {
+            body: { email: e, password: 'bad-password-xx' },
+            headers: ip,
+          })
+        ).status,
+      );
+    expect(codes).toEqual([401, 401, 401, 401, 401, 429]);
+    const blocked = await call(hp, 'POST', '/api/auth/login', {
+      body: { email: e, password: 'right-password-1' },
+      headers: ip,
+    });
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get('retry-after')).toBe('900');
+    await hp.stop();
+  });
+  it('is NOT a permanent lockout: once the window rolls over the right password works again', async () => {
+    const hp = await harness({ TRUST_PROXY: 'vercel' });
+    try {
+      const ip = { 'x-vercel-forwarded-for': '198.51.100.4' };
+      const e = email();
+      await signup(hp, { email: e, password: 'right-password-1' });
+      const go = (password: string) =>
+        call(hp, 'POST', '/api/auth/login', { body: { email: e, password }, headers: ip });
+      for (let i = 0; i < 6; i++) await go('bad-password-xx');
+      expect((await go('right-password-1')).status).toBe(429);
+      await hp.pool.query(
+        "UPDATE rate_limits SET window_start = window_start - interval '16 minutes'",
+      );
+      expect((await go('right-password-1')).status).toBe(200);
+    } finally {
+      await hp.stop();
+    }
+  });
+  it("an attacker's IP cannot lock the victim out from the victim's own IP (pair isolation, TRUST_PROXY)", async () => {
+    const hp = await harness({ TRUST_PROXY: 'vercel' });
+    try {
+      const e = email();
+      await signup(hp, { email: e, password: 'right-password-1' });
+      const login = (ip: string, password: string) =>
+        call(hp, 'POST', '/api/auth/login', {
+          body: { email: e, password },
+          headers: { 'x-vercel-forwarded-for': ip },
+        });
+      for (let i = 0; i < 8; i++) await login('198.51.100.7', 'bad-password-xx');
+      expect((await login('198.51.100.7', 'right-password-1')).status).toBe(429);
+      expect((await login('203.0.113.50', 'right-password-1')).status).toBe(200);
+    } finally {
+      await hp.stop();
+    }
+  });
+  it('one IP guessing many accounts is stopped at 30 failures', async () => {
+    const hp = await harness({ TRUST_PROXY: 'vercel' });
+    try {
+      const go = (i: number) =>
+        call(hp, 'POST', '/api/auth/login', {
+          body: { email: `ghost${i}@example.com`, password: 'bad-password-xx' },
+          headers: { 'x-vercel-forwarded-for': '198.51.100.8' },
+        });
+      const codes: number[] = [];
+      for (let i = 0; i < 32; i++) codes.push((await go(i)).status);
+      expect(codes.slice(0, 30).every((c) => c === 401)).toBe(true);
+      expect(codes.slice(30)).toEqual([429, 429]);
+    } finally {
+      await hp.stop();
+    }
+  });
+  it('the per-email cap (100) applies across IPs, and with no trustworthy IP only it applies', async () => {
+    const e = email();
+    await signup(h, { email: e, password: 'right-password-1' });
+    // the test app has TRUST_PROXY=none and no socket => ip is null => only the email counter exists
+    for (let i = 0; i < 5; i++)
+      expect(
         (
           await call(h, 'POST', '/api/auth/login', {
             body: { email: e, password: 'bad-password-xx' },
           })
         ).status,
-      );
-    expect(codes.slice(0, 10).every((c) => c === 401)).toBe(true);
-    const blocked = await call(h, 'POST', '/api/auth/login', {
-      body: { email: e, password: 'right-password-1' },
-    }); // even the right password
-    expect(codes[10]).toBe(429);
-    expect(blocked.status).toBe(429);
-    expect(blocked.headers.get('retry-after')).toBe('900');
+      ).toBe(401);
+    await h.pool.query(
+      "UPDATE rate_limits SET hits = 100 WHERE window_start > now() - interval '15 minutes' AND hits = 5",
+    );
     expect(
       (
         await call(h, 'POST', '/api/auth/login', {
-          body: { email: other, password: 'right-password-1' },
+          body: { email: e, password: 'right-password-1' },
         })
       ).status,
-    ).toBe(200);
+    ).toBe(429);
+  });
+  it('40 parallel guesses cost exactly 5 verifications (reservation is race-safe)', async () => {
+    const hp = await harness({ TRUST_PROXY: 'vercel' });
+    try {
+      const e = email();
+      await signup(hp, { email: e, password: 'right-password-1' });
+      const rs = await Promise.all(
+        Array.from({ length: 40 }, () =>
+          call(hp, 'POST', '/api/auth/login', {
+            body: { email: e, password: 'bad-password-xx' },
+            headers: { 'x-vercel-forwarded-for': '198.51.100.9' },
+          }),
+        ),
+      );
+      expect(rs.filter((r) => r.status === 401)).toHaveLength(5);
+      expect(rs.filter((r) => r.status === 429)).toHaveLength(35);
+    } finally {
+      await hp.stop();
+    }
   });
   it('failed logins are audited without the email or password', async () => {
     await call(h, 'POST', '/api/auth/login', {
@@ -395,7 +496,7 @@ describe('sessions, logout and CSRF', () => {
       (await call(h, 'POST', '/api/auth/logout', { cookie: s.sid, csrf: s.csrf })).status,
     ).toBe(401);
   });
-  it('state-changing profile calls need the right CSRF token; GET /api/auth/csrf rotates it', async () => {
+  it('state-changing profile calls need the right CSRF token; POST /api/auth/csrf rotates it (S2)', async () => {
     const s = await signup(h, { email: email() });
     const put = (csrf?: string) =>
       call(h, 'PUT', '/api/profile', { cookie: s.sid, csrf, body: { city: CITY } });
@@ -403,12 +504,21 @@ describe('sessions, logout and CSRF', () => {
     expect((await put('wrong-token')).status).toBe(403);
     expect((await put('A'.repeat(43))).status).toBe(403);
     expect((await put(s.csrf)).status).toBe(200);
-    const rot = await call(h, 'GET', '/api/auth/csrf', { cookie: s.sid });
+    expect((await call(h, 'GET', '/api/auth/csrf', { cookie: s.sid })).status).toBe(404); // no GET route
+    const rot = await call(h, 'POST', '/api/auth/csrf', { cookie: s.sid });
     expect(rot.status).toBe(200);
     expect(rot.json.csrf_token).not.toBe(s.csrf);
     expect((await put(s.csrf)).status).toBe(403); // old token is dead
     expect((await put(rot.json.csrf_token)).status).toBe(200);
-    expect((await call(h, 'GET', '/api/auth/csrf')).status).toBe(401);
+    expect((await call(h, 'POST', '/api/auth/csrf')).status).toBe(401);
+    expect(
+      (
+        await call(h, 'POST', '/api/auth/csrf', {
+          cookie: s.sid,
+          headers: { origin: 'https://evil.example' },
+        })
+      ).status,
+    ).toBe(403);
   });
   it("another user's CSRF token does not work for my session", async () => {
     const a = await signup(h, { email: email() });
@@ -518,7 +628,7 @@ describe('plane separation (P0-05, P0-06): cookie sessions and bearer tokens nev
         .status,
     ).toBe(401);
     expect((await call(h, 'POST', '/api/auth/logout', { headers: bearer })).status).toBe(401);
-    expect((await call(h, 'GET', '/api/auth/csrf', { headers: bearer })).status).toBe(401);
+    expect((await call(h, 'POST', '/api/auth/csrf', { headers: bearer })).status).toBe(401);
   });
   it('a bearer header alongside a VALID session cookie is still refused (no ambiguous credentials)', async () => {
     const s = await signup(h, { email: email() });
@@ -580,7 +690,7 @@ describe('plane separation (P0-05, P0-06): cookie sessions and bearer tokens nev
     );
     expect401(
       await call(h, 'GET', '/_test/bearer', {
-        headers: { authorization: `Bearer ${t.slice(0, -1)}A` },
+        headers: { authorization: `Bearer ${t.slice(0, -1)}${t.endsWith('A') ? 'B' : 'A'}` },
       }),
       'near miss',
     );

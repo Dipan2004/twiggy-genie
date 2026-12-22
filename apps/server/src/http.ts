@@ -1,6 +1,9 @@
 /** Small HTTP helpers shared by the routes: error shape, bounded JSON body, client IP. */
+import { isIP } from 'node:net';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
+import type { TrustProxy } from './config.js';
 
 export class HttpError extends Error {
   constructor(
@@ -59,8 +62,53 @@ export function parse<T>(schema: ZodType<T>, input: unknown): T {
   });
 }
 
-/** Best-effort client IP for rate-limit keys only (spoofable; per-account limits do not depend on it). */
-export const clientIp = (c: Context): string =>
-  (c.req.header('x-forwarded-for') ?? '').split(',')[0]?.trim().slice(0, 64) ||
-  c.req.header('x-real-ip')?.slice(0, 64) ||
-  'unknown';
+/**
+ * The client IP, or null when it cannot be established SAFELY (F1). Only the source selected by TRUST_PROXY is
+ * consulted; every other forwarding header is ignored, and the leftmost X-Forwarded-For entry is never used.
+ * A value that is not a valid IP address is treated as absent. Callers must not invent an IP for null.
+ */
+export function clientIp(c: Context, trust: TrustProxy): string | null {
+  let raw: string | undefined;
+  switch (trust.mode) {
+    case 'none':
+      try {
+        raw = getConnInfo(c).remote.address; // the TCP peer; absent on fetch-only runtimes (then null)
+      } catch {
+        raw = undefined;
+      }
+      break;
+    case 'vercel':
+      raw = c.req.header('x-vercel-forwarded-for')?.split(',').at(-1);
+      break;
+    case 'cloudflare':
+      raw = c.req.header('cf-connecting-ip');
+      break;
+    case 'hops': {
+      const parts = (c.req.header('x-forwarded-for') ?? '').split(',');
+      raw = parts.length >= trust.hops ? parts[parts.length - trust.hops] : undefined;
+      break;
+    }
+  }
+  const ip = raw?.trim();
+  return ip && ip.length <= 45 && isIP(ip) ? ip : null;
+}
+
+/**
+ * Rate-limit key for an IP: IPv4 as is; IPv6 collapsed to its /64 (one subscriber owns a whole /64, so
+ * per-address limits would be free to evade); IPv4-mapped IPv6 treated as IPv4.
+ */
+export function ipKey(ip: string): string {
+  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (v4) return v4[1]!;
+  if (isIP(ip) === 4) return ip;
+  const [head = '', tail = ''] = ip.toLowerCase().split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const groups = ip.includes('::')
+    ? [...h, ...Array<string>(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t]
+    : h;
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ''))
+    .join(':')}::/64`;
+}

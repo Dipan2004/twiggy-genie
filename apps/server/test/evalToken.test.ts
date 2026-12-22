@@ -93,14 +93,11 @@ describe('exact contract (P0-01)', () => {
       expect(dump, table).not.toContain(t);
       expect(dump, table).not.toContain(t.slice(8)); // the random part
     }
-    const audit = (
-      await h.pool.query(
-        `SELECT kind, user_id, detail FROM audit_log WHERE kind = 'token_minted' AND user_id = $1`,
-        [row.user_id],
-      )
-    ).rows;
-    expect(audit).toHaveLength(1);
-    expect(audit[0].detail).toEqual({ kind: 'eval' });
+    // mints are NOT audited one by one (E1): unauthenticated and unbounded
+    expect(
+      (await h.pool.query("SELECT count(*)::int n FROM audit_log WHERE kind = 'token_minted'"))
+        .rows[0].n,
+    ).toBe(0);
   });
 });
 

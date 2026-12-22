@@ -191,30 +191,51 @@ export interface BearerAuth {
   scopes: string[];
 }
 
-/** Valid = well-formed, known hash, not revoked, not expired. Anything else is null (the caller answers 401). */
+interface TokenRow {
+  id: string;
+  user_id: string;
+  kind: TokenKind;
+  scopes: string[];
+}
+const toAuth = (t: TokenRow): BearerAuth => ({
+  token_id: t.id,
+  user_id: t.user_id,
+  kind: t.kind,
+  scopes: t.scopes,
+});
+
+/**
+ * Valid = well-formed, known hash, not revoked, not expired. Anything else is null (the caller answers 401).
+ *
+ * The FIRST use of a token is one atomic UPDATE ... WHERE last_used_at IS NULL: it takes the row lock that the
+ * eval-capacity evictor also needs, so a token is either evicted before it authenticates (=> null here) or marked
+ * used before it can be evicted. A used token is never evicted. Later uses touch last_used_at at most once a minute.
+ */
 export async function findBearer(pool: Pool, raw: string): Promise<BearerAuth | null> {
   if (!TOKEN_RE.test(raw)) return null;
-  const { rows } = await pool.query<{
-    id: string;
-    user_id: string;
-    kind: TokenKind;
-    scopes: string[];
-  }>(
+  const hash = sha256(raw);
+  const first = await pool.query<TokenRow>(
+    `UPDATE api_tokens SET last_used_at = now()
+     WHERE token_hash = $1 AND last_used_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+     RETURNING id, user_id, kind, scopes`,
+    [hash],
+  );
+  if (first.rows[0]) return toAuth(first.rows[0]);
+  const { rows } = await pool.query<TokenRow>(
     'SELECT id, user_id, kind, scopes FROM api_tokens WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()',
-    [sha256(raw)],
+    [hash],
   );
   const t = rows[0];
   if (!t) return null;
-  // At most one write a minute per token.
   await pool.query(
-    `UPDATE api_tokens SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`,
+    `UPDATE api_tokens SET last_used_at = now() WHERE id = $1 AND last_used_at < now() - interval '1 minute'`,
     [t.id],
   );
-  return { token_id: t.id, user_id: t.user_id, kind: t.kind, scopes: t.scopes };
+  return toAuth(t);
 }
 
 // ───────────── eval users ─────────────
-const EVAL_LOCK = 7_000_001; // pg_advisory_xact_lock key: serialises cap check + insert for eval mints only
+const EVAL_LOCK = 7_000_001; // pg_advisory_xact_lock key: serialises cap check + eviction + insert for eval mints only
 
 export interface EvalProfile {
   diet: Profile['diet'];
@@ -225,8 +246,14 @@ export interface EvalProfile {
 }
 
 /**
- * Fresh user + token in one transaction. Expired eval users without orders are garbage-collected first;
- * if the number of LIVE eval users (one with an unexpired token) is still at the cap, EvalCapReached.
+ * Fresh user + token in one transaction, serialised by an advisory lock so concurrent mints cannot exceed the cap.
+ *  1. expired eval users without orders are deleted (1,000 per call);
+ *  2. LIVE = has an unexpired token. At the cap, the oldest never-used eval tokens older than `evictMinAgeMin`
+ *     (and whose user has no cart/order) are evicted, only as many as needed;
+ *  3. still at the cap => EvalCapReached.
+ * Eviction trade-off (A33): a token minted but not used for `evictMinAgeMin` minutes MAY be evicted, and only when
+ * the system is full. Used tokens, young tokens and users with carts or orders are never evicted.
+ * Mints are NOT audited one by one (unauthenticated, unbounded); evictions and refusals write a sampled audit row.
  * delivery_address is NULL unless supplied: the eval contract does not provide one.
  */
 export async function mintEvalUser(
@@ -234,57 +261,161 @@ export async function mintEvalUser(
   p: EvalProfile,
   ttlHours: number,
   cap: number,
+  evictMinAgeMin: number,
 ): Promise<string> {
   const city = p.city ? await canonicalCity(pool, p.city) : null;
   const { token, hash } = newToken('eval');
-  await withTx(
-    async (tx) => {
-      await tx.query('SELECT pg_advisory_xact_lock($1)', [EVAL_LOCK]);
-      await tx.query(
-        `DELETE FROM users WHERE id IN (
-           SELECT u.id FROM users u
-           WHERE u.is_eval
-             AND NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.expires_at > now())
-             AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)
-           LIMIT 1000)`,
-      );
-      const { rows } = await tx.query<{ n: number }>(
-        `SELECT count(*)::int AS n FROM users u
-         WHERE u.is_eval AND EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.expires_at > now())`,
-      );
-      if (rows[0]!.n >= cap) throw new EvalCapReached('too many live evaluation users');
-      const u = await tx.query<{ id: string }>(
-        `INSERT INTO users (is_eval, diet, allergens, city, budget_inr, delivery_address)
-         VALUES (true, $1, $2, $3, $4, $5) RETURNING id`,
-        [p.diet, p.allergens, city, p.budget ?? null, p.address ?? null],
-      );
-      const userId = u.rows[0]!.id;
-      await tx.query(
-        `INSERT INTO api_tokens (user_id, kind, token_hash, label, expires_at)
-         VALUES ($1, 'eval', $2, 'eval-token', now() + make_interval(hours => $3))`,
-        [userId, hash, ttlHours],
-      );
-      await audit(tx, 'token_minted', userId, { kind: 'eval' });
-    },
-    { pool },
-  );
+  const live = (tx: Tx) =>
+    tx.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM users u
+       WHERE u.is_eval AND EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.expires_at > now())`,
+    );
+  try {
+    await withTx(
+      async (tx) => {
+        await tx.query('SELECT pg_advisory_xact_lock($1)', [EVAL_LOCK]);
+        await tx.query(
+          `DELETE FROM users WHERE id IN (
+             SELECT u.id FROM users u
+             WHERE u.is_eval
+               AND NOT EXISTS (SELECT 1 FROM api_tokens t WHERE t.user_id = u.id AND t.expires_at > now())
+               AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)
+             LIMIT 1000)`,
+        );
+        let n = (await live(tx)).rows[0]!.n;
+        if (n >= cap) {
+          const evicted = await tx.query(
+            `DELETE FROM users WHERE id IN (
+               SELECT t.user_id FROM api_tokens t
+               WHERE t.kind = 'eval' AND t.last_used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
+                 AND t.created_at < now() - make_interval(mins => $2)
+                 AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id AND u.is_eval)
+                 AND NOT EXISTS (SELECT 1 FROM api_tokens t2 WHERE t2.user_id = t.user_id AND t2.last_used_at IS NOT NULL)
+                 AND NOT EXISTS (SELECT 1 FROM carts c WHERE c.user_id = t.user_id)
+                 AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = t.user_id)
+               ORDER BY t.created_at
+               LIMIT $1
+               FOR UPDATE OF t SKIP LOCKED)`,
+            [n - cap + 1, evictMinAgeMin],
+          );
+          if (evicted.rowCount) {
+            if (await allow(tx, 'audit:eval_capacity', 1, 60))
+              await audit(tx, 'eval_capacity', null, { evicted: evicted.rowCount, refused: false });
+            n = (await live(tx)).rows[0]!.n;
+          }
+        }
+        if (n >= cap) throw new EvalCapReached('too many live evaluation users');
+        const u = await tx.query<{ id: string }>(
+          `INSERT INTO users (is_eval, diet, allergens, city, budget_inr, delivery_address)
+           VALUES (true, $1, $2, $3, $4, $5) RETURNING id`,
+          [p.diet, p.allergens, city, p.budget ?? null, p.address ?? null],
+        );
+        await tx.query(
+          `INSERT INTO api_tokens (user_id, kind, token_hash, label, expires_at)
+           VALUES ($1, 'eval', $2, 'eval-token', now() + make_interval(hours => $3))`,
+          [u.rows[0]!.id, hash, ttlHours],
+        );
+      },
+      { pool },
+    );
+  } catch (e) {
+    if (e instanceof EvalCapReached && (await allow(pool, 'audit:eval_capacity', 1, 60)))
+      await audit(pool, 'eval_capacity', null, { evicted: 0, refused: true }); // sampled: at most one row a minute
+    throw e;
+  }
   return token;
 }
 
-// ───────────── rate limiting (DB-backed fixed window) ─────────────
-/** Returns true when the call is within `limit` for this key and window. The key is hashed: no emails/IPs at rest. */
+// ───────────── rate limiting (DB-backed fixed window; keys are hashed: no emails/IPs at rest) ─────────────
+export interface Hit {
+  hits: number;
+  windowStart: Date;
+}
+
+/** Atomically count one event for `key` in the current window. */
+export async function hit(db: Db, key: string, windowSec: number): Promise<Hit> {
+  const { rows } = await db.query<{ hits: number; window_start: Date }>(
+    `INSERT INTO rate_limits (key, window_start, hits)
+     VALUES ($1, to_timestamp(floor(extract(epoch FROM now()) / $2) * $2), 1)
+     ON CONFLICT (key, window_start) DO UPDATE SET hits = rate_limits.hits + 1
+     RETURNING hits, window_start`,
+    [sha256(key).toString('hex'), windowSec],
+  );
+  return { hits: rows[0]!.hits, windowStart: rows[0]!.window_start };
+}
+
+/** Undo one `hit` in the SAME window (never below zero). */
+export async function refund(db: Db, key: string, h: Hit): Promise<void> {
+  await db.query(
+    'UPDATE rate_limits SET hits = GREATEST(hits - 1, 0) WHERE key = $1 AND window_start = $2',
+    [sha256(key).toString('hex'), h.windowStart],
+  );
+}
+
+/** True when this call is within `limit` for the key and window. */
 export async function allow(
-  pool: Pool,
+  db: Db,
   key: string,
   limit: number,
   windowSec: number,
 ): Promise<boolean> {
-  const { rows } = await pool.query<{ hits: number }>(
-    `INSERT INTO rate_limits (key, window_start, hits)
-     VALUES ($1, to_timestamp(floor(extract(epoch FROM now()) / $2) * $2), 1)
-     ON CONFLICT (key, window_start) DO UPDATE SET hits = rate_limits.hits + 1
-     RETURNING hits`,
-    [sha256(key).toString('hex'), windowSec],
-  );
-  return rows[0]!.hits <= limit;
+  return (await hit(db, key, windowSec)).hits <= limit;
+}
+
+// ───────────── humans: extra queries ─────────────
+export async function emailExists(pool: Pool, email: string): Promise<boolean> {
+  const { rows } = await pool.query('SELECT 1 FROM users WHERE lower(email) = lower($1)', [email]);
+  return rows.length > 0;
+}
+
+/** Compare-and-set: only replaces the hash that was just verified, so a concurrent password change is never undone. */
+export async function upgradePasswordHash(
+  pool: Pool,
+  userId: string,
+  oldHash: string,
+  newHash: string,
+): Promise<void> {
+  await pool.query('UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2', [
+    userId,
+    oldHash,
+    newHash,
+  ]);
+}
+
+// ───────────── bounded, opportunistic cleanup (W1) ─────────────
+export interface CleanupResult {
+  rate_limits: number;
+  web_sessions: number;
+  audit_log: number;
+}
+
+/** Audit kinds that are high-volume noise and safe to expire. EVERY other kind is retained indefinitely. */
+export const EXPIRABLE_AUDIT_KINDS = ['login_failed', 'eval_capacity'] as const;
+export const AUDIT_NOISE_RETENTION_DAYS = 14;
+
+/**
+ * Deletes at most `batch` rows per table:
+ *  - rate_limits whose window started more than a day ago (the longest window is one hour);
+ *  - sessions that expired, or were revoked, more than a day ago (a live session never matches);
+ *  - audit rows of the expirable noise kinds older than 14 days. Policy/security evidence is never touched.
+ */
+export async function cleanup(pool: Pool, batch = 2000): Promise<CleanupResult> {
+  const del = async (table: string, where: string) =>
+    (
+      await pool.query(
+        `DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE ${where} LIMIT $1))`,
+        [batch],
+      )
+    ).rowCount ?? 0;
+  return {
+    rate_limits: await del('rate_limits', "window_start < now() - interval '1 day'"),
+    web_sessions: await del(
+      'web_sessions',
+      "expires_at < now() - interval '1 day' OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '1 day')",
+    ),
+    audit_log: await del(
+      'audit_log',
+      `kind IN (${EXPIRABLE_AUDIT_KINDS.map((k) => `'${k}'`).join(', ')}) AND at < now() - interval '${AUDIT_NOISE_RETENTION_DAYS} days'`,
+    ),
+  };
 }

@@ -26,6 +26,7 @@ export function evalTokenRoutes(pool: Pool, config: ServerConfig): Hono {
         },
         config.tokenTtlHours,
         config.evalUserCap,
+        config.evalEvictMinAgeMinutes,
       );
       return c.json({ token });
     } catch (e) {

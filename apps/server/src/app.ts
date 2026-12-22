@@ -1,6 +1,8 @@
 import type { Pool } from '@twiggy/db';
 import { Hono } from 'hono';
 import type { Logger } from 'pino';
+import { createHasher, type Hasher } from './auth/hasher.js';
+import { allow, cleanup } from './auth/store.js';
 import type { ServerConfig } from './config.js';
 import { errorBody, HttpError } from './http.js';
 import { authRoutes } from './routes/auth.js';
@@ -11,14 +13,22 @@ export interface AppDeps {
   pool: Pool;
   config: ServerConfig;
   logger: Logger;
+  /** Tests inject a small gate; production builds one from the config. */
+  hasher?: Hasher;
 }
 
 /**
  * REST app for the auth/profile plane (T06). /mcp arrives in T07 and will reuse `bearerAuth`.
  * Logging: method, path (never the query string), status, user id. Never headers, cookies, bodies or tokens.
  */
-export function createApp({ pool, config, logger }: AppDeps): Hono {
+export function createApp({
+  pool,
+  config,
+  logger,
+  hasher = createHasher(config.hashMaxInFlight, config.hashMaxQueue),
+}: AppDeps): Hono {
   const app = new Hono();
+  let lastCleanupAttempt = 0;
 
   app.get('/healthz', (c) => c.json({ ok: true })); // must not touch the DB
 
@@ -37,8 +47,21 @@ export function createApp({ pool, config, logger }: AppDeps): Hono {
     );
   });
 
+  // W1: bounded, opportunistic cleanup. No worker, no timer (nothing keeps Neon awake): a write request runs it at
+  // most once per 10 min per instance, and a DB gate lets only one instance per 10 min do the work.
+  app.use('/api/*', async (c, next) => {
+    await next();
+    if (c.req.method !== 'POST' || Date.now() - lastCleanupAttempt < 600_000) return;
+    lastCleanupAttempt = Date.now();
+    try {
+      if (await allow(pool, 'cleanup:run', 1, 600)) await cleanup(pool);
+    } catch (e) {
+      logger.error({ err: (e as Error).message }, 'cleanup failed'); // never fails the request
+    }
+  });
+
   app.route('/api/eval/token', evalTokenRoutes(pool, config));
-  app.route('/api/auth', authRoutes(pool, config));
+  app.route('/api/auth', authRoutes(pool, config, hasher));
   app.route('/api/profile', profileRoutes(pool, config));
 
   app.notFound((c) => c.json(errorBody('NOT_FOUND', 'No such route'), 404));
