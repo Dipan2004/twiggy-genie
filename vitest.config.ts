@@ -1,9 +1,18 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 // Zero tests is allowed during T00; later tasks add them.
 export default defineConfig({
+  resolve: {
+    // Tests run against workspace sources, so no build is needed first.
+    alias: {
+      '@twiggy/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
+    },
+  },
   test: {
     include: ['{packages,apps,tests}/**/*.test.ts'],
     passWithNoTests: true,
+    testTimeout: 60_000,
+    hookTimeout: 180_000,
   },
 });

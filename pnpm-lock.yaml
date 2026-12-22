@@ -221,6 +221,9 @@ importers:
       '@neondatabase/serverless':
         specifier: ^1.2.2
         version: 1.2.2
+      '@twiggy/core':
+        specifier: workspace:*
+        version: link:../core
       pg:
         specifier: ^8.23.1
         version: 8.23.1

@@ -20,6 +20,8 @@ Every constant or interpretation not stated by the brief. Each must be echoed in
 | A12 | Preview TTL 300 s | judgment | Assumed | `PREVIEW_TTL_SECONDS` |
 | A13 | Profile budget (L1) is a hard cap for token holders; raising it is cookie-only | interpretation of "budget traps" | Assumed | `core/budget.ts` |
 | A14 | DB pool size defaults to 10 (`DB_POOL_MAX`); the migration runner takes one transaction-scoped advisory lock and tracks applied files in a `schema_migrations(name, checksum, applied_at)` table created by the runner, not by `schema.sql` | engineering default | Assumed | `packages/db` |
+| A15 | Importer: dataset sha256 = SHA-256 over `name\0bytes\0` of dishes.csv, dishes.json, intents.json, restaurants.csv, restaurants.json (fixed order); files are first checked against `SHA256SUMS`. Re-seeding an identical dataset+ontology is a no-op; a changed one upserts by id | engineering default | Assumed | `packages/db/seed.ts` |
+| A16 | Allergen aliases normalised on PROFILE input only: peanuts/groundnut/mungfali→peanut; nuts→peanut+tree_nut; milk/lactose/doodh→dairy; wheat/maida→gluten; shrimp/prawn/crab→shellfish (HANDOFF §5.2). Any other term (e.g. sesame, mustard, a misspelling) is kept and evaluates UNKNOWN ⇒ blocked. When a profile has both a PRESENT and an UNKNOWN allergen the code is ALLERGEN_BLOCKED | HANDOFF §5.2 + judgment on precedence | Assumed | `core/ontology.ts` |
 
 Resolved by the brief: **A7** — the ₹2,000 rule is "above ₹2,000" (M5), implemented as `total > 2000`.
 

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",
+    "@twiggy/core": "workspace:*",
     "pg": "^8.23.1"
   },
   "devDependencies": {
