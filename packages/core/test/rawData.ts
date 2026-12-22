@@ -13,6 +13,7 @@ export interface RawDish {
 }
 export interface RawRest {
   id: string;
+  city: string;
   cuisine: string;
   description: string;
   is_open: boolean;
