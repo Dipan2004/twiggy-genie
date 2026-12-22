@@ -50,7 +50,7 @@ export async function startTestServer(): Promise<TestServer> {
     async stop() {
       await admin.end();
       if (embedded) await embedded.stop();
-      if (dir) await rm(dir, { recursive: true, force: true });
+      if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); // Windows holds files briefly after pg stops
     },
   };
 }

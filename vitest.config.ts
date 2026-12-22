@@ -13,6 +13,7 @@ export default defineConfig({
   test: {
     include: ['{packages,apps,tests}/**/*.test.ts'],
     passWithNoTests: true,
+    maxWorkers: 4, // 12 parallel workers + several embedded Postgres servers intermittently crashed workers on Windows
     testTimeout: 60_000,
     hookTimeout: 180_000,
   },
