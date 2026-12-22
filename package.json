@@ -22,7 +22,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "build": "pnpm -r build"
+    "build": "pnpm -r build",
+    "test:serial": "vitest run --maxWorkers=1"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4",

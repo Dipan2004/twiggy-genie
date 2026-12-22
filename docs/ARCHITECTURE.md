@@ -116,3 +116,23 @@ Properties: one service layer so no adapter can bypass policy; the agent has no 
 5. Modern requests need the `_meta` envelope: hand-written probes get 400; curl-based hidden tests for the modern era must include it (the SDK client does).
 6. v2 is new (2.6.0): pin exact versions, re-run both-era tests on any bump. The v1 package stays in the workspace only for the baseline spike; delete both spikes before the real server.
 7. Not verified: Claude Code and AI SDK MCP client against v2 (S1 rows 4/5); Vercel adapter packaging; `@modelcontextprotocol/node` not needed (we use `@hono/node-server`).
+
+### T05 test-runner reliability (Windows, 2026-12-22)
+
+**Symptom.** With the default parallel pool, about 1 full-suite run in 7 lost one vitest worker (`exit code 3221226505` = 0xC0000409, "during started state") or hit `EBUSY` when removing the embedded-Postgres temp dir. Files hit: `withTx.test.ts`, `migrate.test.ts`, `neon.test.ts`, `spike/test/db.test.ts`, `spike-v2/test/both-eras.test.ts`: no single file, and one of them (`both-eras`) starts no Postgres. Run alone, `both-eras` passed 12/12.
+
+**Controlled check** (`--maxWorkers=1`, runs strictly sequential, no retries, clean start: no node/postgres processes, no `tg-pg-*` dirs):
+
+| Run | Start–End | Exit | Tests | Crashes |
+|---|---|---|---|---|
+| 1 | 16:54:30–16:56:52 (142 s) | (not captured; vitest summary shows 16/16 files passed) | 533/533, 0 failed, 0 skipped | 0 |
+| 2 | 16:57:00–16:59:10 (130 s) | 0 | 533/533, 0 failed, 0 skipped | 0 |
+| 3 | 16:59:15–17:01:01 (106 s) | 0 | 533/533, 0 failed, 0 skipped | 0 |
+
+No leftover postgres/node processes or temp dirs after any run.
+
+**Reliable command:** `pnpm test:serial` (= `vitest run --maxWorkers=1`). `pnpm test` (4 workers) is faster (~60 s) but is NOT guaranteed crash-free on this machine.
+
+**What is and is not established.** Established: serial execution passed 3/3 with all 533 tests. Not established: the root cause. Windows Application event log has no node/postgres crash record; the crash is a worker process dying at start under parallel load, not a failing assertion. Candidates (unproven): parallel worker start plus several embedded-Postgres servers; antivirus/handle contention on Windows; temp-dir file locks. A 3-run sample cannot prove the crash rate is zero; treat serial mode as *provisionally* reliable. Earlier "single-worker" data was contaminated: two of my own experiment loops had overlapped, so it is discarded.
+
+**Cleanup findings.** After killed or crashed runs, orphaned `tg-pg-*` dirs (stale `postmaster.pid`; PIDs reused by unrelated processes) and one orphaned `postgres.exe --forkchild=startup` remained. They were removed after confirming ownership (binary path inside this repo, no live postmaster). CI on Linux is expected not to show this.
