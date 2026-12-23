@@ -15,6 +15,10 @@ let h: Harness;
 let url: string;
 let srv: ReturnType<typeof serve>;
 const handlers: Partial<ToolHandlers> = {
+  // every tool is real now except T11's; this stub is the registry-level "service not built" probe (T10 built preview_order)
+  preview_order: async () => {
+    throw new McpToolError('NOT_IMPLEMENTED', 'stub');
+  },
   track_order: async () => {
     throw new McpToolError('NOT_FOUND', 'No such order.', { suggestion: 'Check the id.' });
   },

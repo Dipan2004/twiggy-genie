@@ -1,6 +1,11 @@
 /** Server configuration from the environment. Every value has a documented default (docs/ASSUMPTIONS.md). */
 
-import { etaConfigFromEnv, type EtaConfig } from '@twiggy/core';
+import {
+  etaConfigFromEnv,
+  highValueThresholdFromEnv,
+  simSpeedupFromEnv,
+  type EtaConfig,
+} from '@twiggy/core';
 
 /**
  * How the client IP is established (F1). The leftmost X-Forwarded-For entry is NEVER used: any client can set it.
@@ -36,6 +41,12 @@ export interface ServerConfig {
   hashMaxQueue: number;
   /** A2-A5: ETA constants (ETA_PREP_MODE, ETA_SPEED_KMH, ETA_ROAD_FACTOR, ETA_BUFFER_MIN). */
   eta: EtaConfig;
+  /** A12: how long a preview's confirmation id lives (PREVIEW_TTL_SECONDS). */
+  previewTtlSeconds: number;
+  /** A7/A11: place_order needs confirm_high_value when total_inr is ABOVE this (HIGH_VALUE_THRESHOLD_INR). */
+  highValueThresholdInr: number;
+  /** A9: simulated minutes per real minute for order status (SIM_SPEEDUP). */
+  simSpeedup: number;
   /** F1: how the client IP is established. */
   trustProxy: TrustProxy;
   /** S1: Secure cookies (default true everywhere except a localhost origin). */
@@ -106,6 +117,9 @@ export function loadServerConfig(
     hashMaxInFlight: int(env.HASH_MAX_INFLIGHT, 4, 'HASH_MAX_INFLIGHT', 1, 16),
     hashMaxQueue: int(env.HASH_MAX_QUEUE, 16, 'HASH_MAX_QUEUE', 0, 1000),
     eta: etaConfigFromEnv(env),
+    previewTtlSeconds: int(env.PREVIEW_TTL_SECONDS, 300, 'PREVIEW_TTL_SECONDS', 30, 3600),
+    highValueThresholdInr: highValueThresholdFromEnv(env),
+    simSpeedup: simSpeedupFromEnv(env),
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     secureCookies: bool(env.COOKIE_SECURE, 'COOKIE_SECURE') ?? !local,
     allowedOrigins: [...new Set(origins)],

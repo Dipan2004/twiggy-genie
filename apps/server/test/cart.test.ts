@@ -485,6 +485,46 @@ describe('P0-23 setOrderCap: lowering is silent, raising is audited', () => {
   });
 });
 
+describe('an add that waits on the cart lock while the cart is ordered (found by T10)', () => {
+  it('lands in a fresh OPEN cart instead of failing: the OPEN condition is re-checked after the wait', async () => {
+    const u = await user();
+    const d = await dish(OPEN);
+    await add(u, { dish_id: d });
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const ready = new Promise<void>((r) => (locked = r));
+    const orderer = withTx(
+      async (tx) => {
+        await tx.query(`SELECT id FROM carts WHERE user_id = $1 AND status = 'OPEN' FOR UPDATE`, [
+          u.id,
+        ]);
+        locked();
+        await held;
+        await tx.query(
+          `UPDATE carts SET status = 'ORDERED' WHERE user_id = $1 AND status = 'OPEN'`,
+          [u.id],
+        );
+      },
+      { pool: h.pool },
+    );
+    await ready;
+    const racer = add(u, { dish_id: d, quantity: 2 });
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await orderer;
+    const r = await racer;
+    expect(r.cart.items).toEqual([expect.objectContaining({ dish_id: d, quantity: 2 })]);
+    expect(
+      (
+        await h.pool.query('SELECT status FROM carts WHERE user_id = $1 ORDER BY created_at', [
+          u.id,
+        ])
+      ).rows,
+    ).toEqual([{ status: 'ORDERED' }, { status: 'OPEN' }]);
+  });
+});
+
 describe('identity and isolation', () => {
   it('two users never see each other, and the input has no user id or address (strict)', async () => {
     const [a, b] = [await user(), await user()];

@@ -46,8 +46,14 @@ const handlers: Partial<ToolHandlers> = {
     untrusted: true,
     untrusted_fields: [],
   }),
-  // T09 made add_to_cart real; this stub keeps the T07 audit/redaction assertions independent of the cart service
+  // T09/T10 made these real; the stubs keep the T07 registry/audit/redaction assertions independent of the services
   add_to_cart: async () => {
+    throw new McpToolError('NOT_IMPLEMENTED', 'stub');
+  },
+  preview_order: async () => {
+    throw new McpToolError('NOT_IMPLEMENTED', 'stub');
+  },
+  place_order: async () => {
     throw new McpToolError('NOT_IMPLEMENTED', 'stub');
   },
   get_menu: async () => {

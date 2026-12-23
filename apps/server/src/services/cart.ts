@@ -29,13 +29,13 @@ export const REQUEST_ID_WINDOW_SECONDS = 60;
 const MAX_LINE_QTY = 20;
 const UNTRUSTED = { untrusted: true as const, untrusted_fields: ['cart.items[].name'] };
 
-interface CartRow {
+export interface CartRow {
   id: string;
   restaurant_id: string | null;
   version: number;
   order_cap_inr: number | null;
 }
-interface Profile {
+export interface Profile {
   profile: UserProfile;
   budget_inr: number | null;
 }
@@ -60,7 +60,7 @@ async function loadProfile(db: Pool | Tx, userId: string): Promise<Profile> {
 }
 
 /** Read the cart (lines priced live, each re-checked against the CURRENT profile and open status). */
-async function readCart(db: Pool | Tx, cart: CartRow | null, p: Profile): Promise<CartView> {
+export async function readCart(db: Pool | Tx, cart: CartRow | null, p: Profile): Promise<CartView> {
   const effective = cart?.order_cap_inr ?? p.budget_inr;
   if (!cart)
     return {
@@ -116,7 +116,7 @@ async function readCart(db: Pool | Tx, cart: CartRow | null, p: Profile): Promis
   };
 }
 
-const OPEN_CART = `SELECT id, restaurant_id, version, order_cap_inr FROM carts WHERE user_id = $1 AND status = 'OPEN'`;
+export const OPEN_CART = `SELECT id, restaurant_id, version, order_cap_inr FROM carts WHERE user_id = $1 AND status = 'OPEN'`;
 
 /** view_cart / GET /api/cart: read-only. Never creates a cart. */
 export async function viewCart(
@@ -197,11 +197,17 @@ export async function addToCart(
     async (tx) => {
       const p = await loadProfile(tx, userId);
       // get-or-create the single OPEN cart, then lock it: all mutations of this cart are serialised from here on
-      await tx.query(
-        `INSERT INTO carts (user_id) VALUES ($1) ON CONFLICT (user_id) WHERE status = 'OPEN' DO NOTHING`,
-        [userId],
-      );
-      const cart = (await tx.query<CartRow>(`${OPEN_CART} FOR UPDATE`, [userId])).rows[0]!;
+      // A concurrent place_order can turn the cart we are waiting for into ORDERED: the lock then returns no row (the
+      // OPEN condition is re-checked after the wait), and the next attempt, on a fresh snapshot, creates a new cart.
+      let cart: CartRow | undefined;
+      for (let attempt = 0; attempt < 3 && !cart; attempt++) {
+        await tx.query(
+          `INSERT INTO carts (user_id) VALUES ($1) ON CONFLICT (user_id) WHERE status = 'OPEN' DO NOTHING`,
+          [userId],
+        );
+        cart = (await tx.query<CartRow>(`${OPEN_CART} FOR UPDATE`, [userId])).rows[0];
+      }
+      if (!cart) throw new Error('could not lock an open cart');
 
       // request_id dedup (A46): a repeat inside the window changes nothing and reports idempotent_replay
       if (input.request_id) {

@@ -12,6 +12,8 @@ import type { ServerConfig } from '../config.js';
 import { bearerAuth, originCheck, type Env } from '../middleware/auth.js';
 import { addToCartTool } from './tools/addToCart.js';
 import { getMenuTool } from './tools/getMenu.js';
+import { placeOrderTool } from './tools/placeOrder.js';
+import { previewOrderTool } from './tools/previewOrder.js';
 import { searchRestaurantsTool } from './tools/searchRestaurants.js';
 import { viewCartTool } from './tools/viewCart.js';
 import {
@@ -111,11 +113,20 @@ export async function unknownToolResponse(req: Request): Promise<Response | null
 export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
   // implemented services first, then whatever the caller injects (tests), over the NOT_IMPLEMENTED boundary
   const catalog = { pool, eta: config.eta };
+  const orders = {
+    pool,
+    eta: config.eta,
+    highValueThresholdInr: config.highValueThresholdInr,
+    previewTtlSeconds: config.previewTtlSeconds,
+    simSpeedup: config.simSpeedup,
+  };
   const all: ToolHandlers = {
     ...notImplemented(),
     search_restaurants: searchRestaurantsTool(catalog),
     get_menu: getMenuTool(catalog),
     add_to_cart: addToCartTool(),
+    preview_order: previewOrderTool(orders),
+    place_order: placeOrderTool(orders),
     view_cart: viewCartTool(),
     ...handlers,
   };

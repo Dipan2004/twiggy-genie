@@ -91,15 +91,20 @@ async function loadCaller(pool: Pool, userId: string): Promise<Caller> {
     u.home_lat !== null && u.home_lng !== null
       ? { lat: Number(u.home_lat), lng: Number(u.home_lng) }
       : null;
-  let cityCentroid: GeoPoint | null = null;
-  if (u.city) {
-    const pts = await pool.query<{ lat: string; lng: string }>(
-      'SELECT lat, lng FROM restaurants WHERE lower(city) = lower($1)',
-      [u.city],
-    );
-    cityCentroid = centroid(pts.rows.map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) })));
-  }
+  const cityCentroid = u.city ? await loadCityCentroid(pool, u.city) : null;
   return { profile, delivery, cityCentroid };
+}
+
+/** A6: the mean of the city's restaurant coordinates (null for a city the catalogue does not have). Shared with orders. */
+export async function loadCityCentroid(
+  db: Pick<Pool, 'query'>,
+  city: string,
+): Promise<GeoPoint | null> {
+  const pts = await db.query<{ lat: string; lng: string }>(
+    'SELECT lat, lng FROM restaurants WHERE lower(city) = lower($1)',
+    [city],
+  );
+  return centroid(pts.rows.map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) })));
 }
 
 const hasDeliveryPoint = (c: Caller) => c.delivery !== null || c.cityCentroid !== null;

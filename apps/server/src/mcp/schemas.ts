@@ -127,12 +127,19 @@ export const previewOrderOut = z.strictObject({
   expires_at: z.string(),
   total_inr: z.number().int(),
   effective_cap_inr: z.number().int().nullable(),
-  delivery_address: z.string(),
+  /** NULL for eval-token users, who have no address (A6); the order is then delivered to their saved/city location. */
+  delivery_address: z.string().nullable(),
   eta_minutes: z.number().int(),
   eta_basis: etaBasis,
   requires_over_budget_confirmation: z.boolean(),
   requires_high_value_confirmation: z.boolean(),
+  high_value_threshold_inr: z.number().int(),
+  /** What this call did to the order cap when max_total_inr was given (null when it was not). */
+  cap_change: z.enum(['RAISED', 'LOWERED', 'UNCHANGED']).nullable(),
+  /** Plain-language instruction for the calling agent: what to show the user and exactly how to place the order. */
+  next_step: z.string(),
   cart,
+  ...cartText,
 });
 const orderStatus = z.string();
 export const placeOrderOut = z.strictObject({
@@ -141,6 +148,9 @@ export const placeOrderOut = z.strictObject({
   total_inr: z.number().int(),
   eta_minutes: z.number().int(),
   idempotent_replay: z.boolean(),
+  restaurant_id: z.string(),
+  delivery_address: z.string().nullable(),
+  placed_at: z.string(),
 });
 export const trackOrderOut = z.strictObject({
   order_id: z.uuid(),
