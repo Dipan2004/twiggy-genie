@@ -188,3 +188,8 @@ No leftover postgres/node processes or temp dirs after any run.
 - **Lock order** stays cart -> preview -> order: the lifecycle takes only the order lock (tested while the cart and preview locks are held elsewhere).
 - **Ownership**: both tools take the user only from the token; a foreign order is indistinguishable from an unknown one. `GET /api/orders/:id` (bearer, read-only) runs the same service.
 - **Known limitations (T11)**: stored events lag until the next track or cancel (the answer never does); a repeat cancel is an error, not an idempotent success (A52); the simulated timeline is an assumption (A9), not a restaurant's real state.
+
+## T12 acceptance suites
+- `tests/submission` (39 rows) and `tests/extended` (19 rows) implement `P0-TESTS.md` over HTTP only. A test name starts with its row id (`P0-27 …`); `pnpm p0:status` lists every row as implemented, pending (`it.todo`) or MISSING, and fails on a missing row.
+- Target: `BASE_URL` (and `DATABASE_URL` for [DB] rows), else a disposable local deployment started by `tests/helpers/globalSetup.ts` (`apps/server/test/localTarget.ts`).
+- Pending on purpose: Genie rows (P0-44..49), eval rows (P0-50, P0-51), SSE (P0-43, not built), and the manual cold-start measurement (P0-52, T18).

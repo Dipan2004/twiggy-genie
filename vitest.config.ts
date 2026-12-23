@@ -11,7 +11,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['{packages,apps,tests}/**/*.test.ts'],
+    include: ['{packages,apps}/**/*.test.ts'], // tests/ (T12, needs a target) runs through test:submission / test:extended
     passWithNoTests: true,
     maxWorkers: 4, // 12 parallel workers + several embedded Postgres servers intermittently crashed workers on Windows
     testTimeout: 60_000,
