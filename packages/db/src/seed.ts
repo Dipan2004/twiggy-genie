@@ -183,6 +183,6 @@ export async function importDataset(pool: Pool, ds: Dataset, datasetSha256: stri
       );
       return stats(ds, datasetSha256, 'imported');
     },
-    { pool },
+    { pool, timeouts: false }, // the one-off dataset import is not a request transaction (H01)
   );
 }

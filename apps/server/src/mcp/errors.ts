@@ -63,6 +63,14 @@ export function errorResult(body: ToolErrorBody): ToolErrorResult {
   return { isError: true, content: [{ type: 'text', text }], structuredContent: { error: body } };
 }
 
+/** A database timeout (H01): the caller may simply retry. Same stable code as any server fault; no database text. */
+export const busyError = (): ToolErrorBody => ({
+  code: 'INTERNAL',
+  message: 'The service is busy right now.',
+  retryable: true,
+  suggestion: 'Wait a few seconds and retry. If it keeps failing, stop and tell the user.',
+});
+
 /** What every unexpected exception becomes: nothing from the original error (SQL, paths, tokens) is passed on. */
 export const internalError = (): ToolErrorBody => ({
   code: 'INTERNAL',

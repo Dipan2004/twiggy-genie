@@ -586,7 +586,9 @@ export async function placeOrder(
         if (cart.status !== 'OPEN') throw new StaleSignal(pv.id, 'cart_not_open');
         if (cart.version !== pv.cart_version) throw new StaleSignal(pv.id, 'cart_version');
         const st = await evaluateCart(tx, deps, userId, cart, true);
-        if (!st.fingerprint) throw new StaleSignal(pv.id, 'state');
+        // no fingerprint means the ETA or the budget no longer resolves: stale. `!st.eta.ok` also narrows the type, so the
+        // order below can only ever store the ETA that was computed (a non-null fingerprint implies it)
+        if (!st.fingerprint || !st.eta.ok) throw new StaleSignal(pv.id, 'state');
         const same =
           st.fingerprint.length === pv.fingerprint.length &&
           timingSafeEqual(st.fingerprint, pv.fingerprint);
@@ -632,8 +634,8 @@ export async function placeOrder(
               input.confirm_over_budget === true,
               input.confirm_high_value === true,
               st.user.delivery_address,
-              st.eta.ok ? st.eta.eta_minutes : 1,
-              JSON.stringify(st.eta.ok ? st.eta.eta_basis : {}),
+              st.eta.eta_minutes,
+              JSON.stringify(st.eta.eta_basis),
             ],
           )
         ).rows[0]!;

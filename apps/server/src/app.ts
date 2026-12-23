@@ -1,4 +1,4 @@
-import type { Pool } from '@twiggy/db';
+import { isDbTimeout, type Pool } from '@twiggy/db';
 import { Hono } from 'hono';
 import type { Logger } from 'pino';
 import { createHasher, type Hasher } from './auth/hasher.js';
@@ -82,6 +82,14 @@ export function createApp({
     if (err instanceof HttpError) {
       for (const [k, v] of Object.entries(err.headers)) c.header(k, v);
       return c.json(errorBody(err.code, err.message, err.extra), err.status);
+    }
+    if (isDbTimeout(err)) {
+      logger.warn(
+        { code: (err as { code?: string }).code ?? 'pool', path: new URL(c.req.url).pathname },
+        'db timeout',
+      );
+      c.header('retry-after', '2');
+      return c.json(errorBody('DB_BUSY', 'The service is busy; retry shortly'), 503);
     }
     logger.error({ err: err.message, path: new URL(c.req.url).pathname }, 'unhandled error'); // message only
     return c.json(errorBody('INTERNAL', 'Internal error'), 500);

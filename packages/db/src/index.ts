@@ -1,4 +1,5 @@
 export * from './config.js';
+export * from './errors.js';
 export * from './pool.js';
 export * from './withTx.js';
 export * from './migrate.js';

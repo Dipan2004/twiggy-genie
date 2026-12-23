@@ -67,6 +67,6 @@ export async function migrate(pool: Pool, dir: string = DEFAULT_MIGRATIONS_DIR):
       }
       return result;
     },
-    { pool },
+    { pool, timeouts: false }, // a migration may legitimately run long (H01)
   );
 }

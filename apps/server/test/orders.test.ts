@@ -857,6 +857,33 @@ describe('lock order cart -> preview -> order', () => {
   });
 });
 
+describe('H02: an order only ever stores the ETA that was previewed', () => {
+  it('the order row carries exactly the previewed eta_minutes and a full eta_basis (no made-up value)', async () => {
+    const { u } = await ready(200);
+    const p = await pv(u);
+    const placed = await pl(u, p.confirmation_id);
+    const o = (
+      await h.pool.query('SELECT eta_minutes, eta_basis FROM orders WHERE id = $1', [
+        placed.order_id,
+      ])
+    ).rows[0];
+    expect(o.eta_minutes).toBe(p.eta_minutes);
+    expect(o.eta_minutes).toBeGreaterThan(1);
+    expect(o.eta_basis).toEqual(p.eta_basis);
+    expect(Object.keys(o.eta_basis).length).toBeGreaterThan(5);
+  });
+
+  it('an ETA that can no longer be computed after the preview fails closed: CART_STALE, no order', async () => {
+    const { u } = await ready(200); // Bengaluru, no saved location: the delivery point is the city centroid
+    const p = await pv(u);
+    await h.pool.query(`UPDATE users SET city = 'Atlantis' WHERE id = $1`, [u.id]); // no centroid, no location
+    expect((await fail(pl(u, p.confirmation_id))).code).toBe('CART_STALE');
+    expect(await statusOf(p.confirmation_id)).toBe('SUPERSEDED');
+    expect(await nOrders(u)).toBe(0);
+    expect((await audit(u, 'preview_superseded')).map((x) => x.reason)).toContain('state');
+  });
+});
+
 describe('O20: the beneficiary split is guarded by the cart version (the fingerprint is blind to it by design)', () => {
   const version = async (u: U) =>
     (await h.pool.query(`SELECT version FROM carts WHERE user_id = $1 AND status = 'OPEN'`, [u.id]))

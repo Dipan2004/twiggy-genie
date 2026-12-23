@@ -4,11 +4,17 @@
  * accepted keys, uniform error mapping (nothing from an unexpected exception reaches the caller), output validation,
  * and exactly one tool_audit row per call.
  */
-import { writeToolAudit, type Pool } from '@twiggy/db';
+import { isDbTimeout, writeToolAudit, type Pool } from '@twiggy/db';
 import type { Logger } from 'pino';
 import type { z } from 'zod';
 import { argsHash, redactArgs } from './audit.js';
-import { errorResult, internalError, McpToolError, type ToolErrorBody } from './errors.js';
+import {
+  busyError,
+  errorResult,
+  internalError,
+  McpToolError,
+  type ToolErrorBody,
+} from './errors.js';
 import * as S from './schemas.js';
 
 /** Who is calling. Always derived from the bearer token in the T06 middleware; never from tool arguments. */
@@ -171,7 +177,10 @@ export async function run(
     }
   } catch (e) {
     if (e instanceof McpToolError) error = e.body;
-    else {
+    else if (isDbTimeout(e)) {
+      deps.logger.warn({ tool: name, code: (e as { code?: string }).code ?? 'pool' }, 'db timeout'); // code only
+      error = busyError();
+    } else {
       deps.logger.error(
         { tool: name, err: e instanceof Error ? scrub(e.message) : 'non-error thrown' },
         'tool failed',
