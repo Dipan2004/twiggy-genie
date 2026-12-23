@@ -1,0 +1,36 @@
+{
+  "version": "2026-12-23.1",
+  "note": "LIST prices per 1,000,000 tokens, recorded for cost reporting even where the provider's free tier bills nothing. EVERY entry is verified:false: they come from a web search on 2026-12-23 where sources disagree (see each note). The owner must confirm them against the provider's own pricing page before any cost figure is reported. A model with no entry yields cost_list_inr = null, never 0.",
+  "usd_inr": {
+    "rate": 85,
+    "as_of": "2026-12-23",
+    "verified": false,
+    "note": "ASSUMED, not looked up. Override with LLM_USD_INR."
+  },
+  "models": {
+    "groq:openai/gpt-oss-120b": {
+      "currency": "USD",
+      "input": 0.15,
+      "cached_input": null,
+      "output": 0.6,
+      "verified": false,
+      "note": "Most aggregators: 0.15 in / 0.60 out. One report says Groq raised it to 0.33 / 0.71 on 2026-12-01 (not confirmed on Groq's own page)."
+    },
+    "gemini:gemini-2.5-flash": {
+      "currency": "USD",
+      "input": 0.3,
+      "cached_input": 0.03,
+      "output": 2.5,
+      "verified": false,
+      "note": "Paid tier text input / output including thinking tokens. One source says Google signalled deprecation of 2.5 Flash."
+    },
+    "sarvam:sarvam-105b": {
+      "currency": "INR",
+      "input": 10,
+      "cached_input": 0.25,
+      "output": 25,
+      "verified": false,
+      "note": "Introductory pricing through the end of 2026. Sarvam's chat-completion table elsewhere lists 4 / 2.5 / 16."
+    }
+  }
+}

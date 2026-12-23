@@ -193,3 +193,9 @@ No leftover postgres/node processes or temp dirs after any run.
 - `tests/submission` (39 rows) and `tests/extended` (19 rows) implement `P0-TESTS.md` over HTTP only. A test name starts with its row id (`P0-27 …`); `pnpm p0:status` lists every row as implemented, pending (`it.todo`) or MISSING, and fails on a missing row.
 - Target: `BASE_URL` (and `DATABASE_URL` for [DB] rows), else a disposable local deployment started by `tests/helpers/globalSetup.ts` (`apps/server/test/localTarget.ts`).
 - Pending on purpose: Genie rows (P0-44..49), eval rows (P0-50, P0-51), SSE (P0-43, not built), and the manual cold-start measurement (P0-52, T18).
+
+## T13 provider adapter
+- `createLlm(config)` wraps AI SDK 7 `generateText` / `streamText`. The chain (`LLM_CHAIN`, explicit and ordered) is the only source of models; they are built on first use, so an unused entry never needs a key.
+- One `CallRecord` per call (success or failure): provider, model, input / output / reasoning / cached tokens, latency, attempts, retries, `fallback_events`, `contaminated`, list and billed cost in INR, pricing version, `max_output_tokens`. `onRecord` receives every record.
+- Retry and fallback are the adapter's own (the SDK's retries are off), so retries are counted exactly and the closed fallback list (A54) is enforced in one place. Auth errors and anything off the list are surfaced.
+- Not run against a live provider in T13; T14 does that.
