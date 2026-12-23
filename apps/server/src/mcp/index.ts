@@ -11,10 +11,12 @@ import type { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { bearerAuth, originCheck, type Env } from '../middleware/auth.js';
 import { addToCartTool } from './tools/addToCart.js';
+import { cancelOrderTool } from './tools/cancelOrder.js';
 import { getMenuTool } from './tools/getMenu.js';
 import { placeOrderTool } from './tools/placeOrder.js';
 import { previewOrderTool } from './tools/previewOrder.js';
 import { searchRestaurantsTool } from './tools/searchRestaurants.js';
+import { trackOrderTool } from './tools/trackOrder.js';
 import { viewCartTool } from './tools/viewCart.js';
 import {
   notImplemented,
@@ -120,6 +122,7 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
     previewTtlSeconds: config.previewTtlSeconds,
     simSpeedup: config.simSpeedup,
   };
+  const lifecycle = { pool, simSpeedup: config.simSpeedup };
   const all: ToolHandlers = {
     ...notImplemented(),
     search_restaurants: searchRestaurantsTool(catalog),
@@ -128,6 +131,8 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
     preview_order: previewOrderTool(orders),
     place_order: placeOrderTool(orders),
     view_cart: viewCartTool(),
+    track_order: trackOrderTool(lifecycle),
+    cancel_order: cancelOrderTool(lifecycle),
     ...handlers,
   };
 
