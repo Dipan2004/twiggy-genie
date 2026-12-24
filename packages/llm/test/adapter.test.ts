@@ -1,9 +1,10 @@
 /** T13: the provider adapter, offline, against mock models (no network, no keys). P0-50 (record fields), P0-51 (contamination). */
-import { APICallError } from 'ai';
+import { APICallError, isStepCount, jsonSchema, tool } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import {
   createLlm,
+  dropAssistantReasoning,
   costListInr,
   isContaminated,
   LlmAuthError,
@@ -357,6 +358,149 @@ describe('retry and fallback', () => {
   });
 });
 
+describe('a failure after a tool has run never runs the tool again', () => {
+  const callTool = (id: string, u = usage(100, 20)) => ({
+    content: [{ type: 'tool-call' as const, toolCallId: id, toolName: 'act', input: '{"n":1}' }],
+    finishReason: { unified: 'tool-calls' as const, raw: 'tool_calls' },
+    usage: u,
+    warnings: [],
+  });
+  const run = (
+    steps: Record<'a' | 'b', unknown[]>,
+    over: Partial<LlmConfig> = {},
+    extra: Record<string, unknown> = {},
+  ) => {
+    const s = setup({ a: steps.a as Step[], b: steps.b as Step[], c: none }, ['a', 'b'], {
+      allowFallback: true,
+      ...over,
+    });
+    let ran = 0;
+    const ended: unknown[] = [];
+    const out = s.llm.generate(
+      {
+        prompt: 'do it',
+        tools: {
+          act: tool({
+            inputSchema: jsonSchema<{ n: number }>({ type: 'object' }),
+            execute: async () => ({ ran: ++ran }),
+          }),
+        },
+        stopWhen: isStepCount(5),
+        onStepEnd: (x) => void ended.push(x),
+      },
+      extra,
+    );
+    return { ...s, out, ran: () => ran, ended };
+  };
+  /** the tool traffic a request carried, as [type, id] */
+  const traffic = (m: MockLanguageModelV4, i: number) =>
+    m.doGenerateCalls[i]!.prompt.flatMap((x) =>
+      Array.isArray(x.content)
+        ? x.content
+            .filter((p) => p.type === 'tool-call' || p.type === 'tool-result')
+            .map((p) => [p.type, (p as { toolCallId: string }).toolCallId])
+        : [],
+    );
+  const pair = [
+    ['tool-call', 't1'],
+    ['tool-result', 't1'],
+  ];
+
+  it.each([
+    ['503', http(503)],
+    ['429', http(429)],
+    ['a timeout', timeout()],
+  ])('%s: only the failed request is sent again, with the same history', async (_n, err) => {
+    const t = run({ a: [callTool('t1'), err, answer('done')], b: none });
+    const { result, record } = await t.out;
+    expect(result.text).toBe('done');
+    expect(t.ran()).toBe(1);
+    expect(t.models.a.doGenerateCalls).toHaveLength(3);
+    expect(traffic(t.models.a, 1)).toEqual(pair);
+    expect(t.models.a.doGenerateCalls[2]!.prompt).toEqual(t.models.a.doGenerateCalls[1]!.prompt);
+    expect(record).toMatchObject({ ok: true, attempts: 3, retries: 1, input_tokens: 200 });
+  });
+
+  it.each([
+    ['503 until the retries run out', http(503), 'unavailable'],
+    ['402', http(402), 'payment_required'],
+    ['a cut-off answer', answer('cut', usage(10, 5), 'length'), 'length'],
+  ])(
+    'fallback on %s: the next model gets the tool result and the tool is not run again',
+    async (_n, bad, reason) => {
+      const t = run({ a: [callTool('t1'), bad], b: [callTool('t2'), answer('done')] });
+      const { result, record } = await t.out;
+      expect(result.text).toBe('done');
+      expect(t.ran()).toBe(2); // t1 once for the first model, t2 once for the second
+      expect(traffic(t.models.b, 0)).toEqual(pair);
+      // the turn stays with the model that took over
+      expect(traffic(t.models.b, 1)).toEqual([...pair, ['tool-call', 't2'], ['tool-result', 't2']]);
+      expect(record.provider).toBe('gemini');
+      expect(record.fallback_events).toMatchObject([{ provider: 'groq', reason }]);
+    },
+  );
+
+  it('each request is priced at the model that answered it', async () => {
+    const t = run({
+      a: [callTool('t1', usage(1000, 100)), http(402)],
+      b: [answer('done', usage(2000, 50))],
+    });
+    const { record } = await t.out;
+    const cost = (e: { provider: string; model: string }, input: number, output: number) =>
+      costListInr(e.provider, e.model, { input, output, cached: 0 })!;
+    expect(record).toMatchObject({ input_tokens: 3000, output_tokens: 150 });
+    expect(record.cost_list_inr).toBeCloseTo(
+      cost(ENTRIES.a, 1000, 100) + cost(ENTRIES.b, 2000, 50),
+      9,
+    );
+  });
+
+  it('nothing left to try: one error, the finished step was reported, the record keeps its tokens', async () => {
+    const t = run({ a: [callTool('t1'), http(503)], b: [http(503)] });
+    await expect(t.out).rejects.toBeInstanceOf(LlmChainExhausted);
+    expect(t.ran()).toBe(1);
+    expect(t.ended).toHaveLength(1);
+    expect(t.records).toHaveLength(1);
+    expect(t.records[0]).toMatchObject({
+      ok: false,
+      input_tokens: 100,
+      output_tokens: 20,
+      cost_list_inr: null, // the failed request may have been billed: unknown, not a low number
+      error_class: 'LlmChainExhausted',
+    });
+  });
+
+  it('an auth or fatal error after a tool stops the turn: no retry, no fallback, no replay', async () => {
+    for (const [status, cls] of [
+      [403, LlmAuthError],
+      [400, LlmCallError],
+    ] as const) {
+      const t = run({ a: [callTool('t1'), http(status)], b: none });
+      await expect(t.out).rejects.toBeInstanceOf(cls);
+      expect(t.ran()).toBe(1);
+      expect(t.models.b.doGenerateCalls).toHaveLength(0);
+    }
+  });
+
+  it('before any tool has run a failed request is still simply retried', async () => {
+    const t = run({ a: [http(503), callTool('t1'), answer('done')], b: none });
+    expect((await t.out).record).toMatchObject({ attempts: 3, retries: 1 });
+    expect(t.ran()).toBe(1);
+  });
+
+  it('no attempt starts after the deadline', async () => {
+    let clock = 0;
+    const t = run(
+      { a: [callTool('t1'), http(503), answer('late')], b: [answer('late')] },
+      { now: () => clock, sleep: async () => void (clock += 10_000) },
+      { deadlineMs: 5000 },
+    );
+    await expect(t.out).rejects.toBeInstanceOf(LlmChainExhausted);
+    expect(t.models.a.doGenerateCalls.length + t.models.b.doGenerateCalls.length).toBe(2);
+    expect(t.ran()).toBe(1);
+  });
+});
+
 describe('streaming', () => {
   const stream = (parts: unknown[]) => ({
     stream: new ReadableStream({
@@ -542,5 +686,164 @@ describe('on the wire (fetch stubbed: no network)', () => {
       'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
     );
     expect(seen.headers.authorization).toBe('Bearer gem_key');
+  });
+});
+
+describe('multi-turn tool history on the wire (Groq reasoning_content, T14 integration fix)', () => {
+  const TOOL_CALL = {
+    id: 'call_1',
+    type: 'function',
+    function: { name: 'lookup', arguments: '{"q":"paneer"}' },
+  };
+  const reasoningText = 'I should look this up.';
+  const first = {
+    id: 'c1',
+    object: 'chat.completion',
+    created: 1,
+    model: 'm',
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: null,
+          reasoning_content: reasoningText,
+          tool_calls: [TOOL_CALL],
+        },
+        finish_reason: 'tool_calls',
+      },
+    ],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  };
+  const second = {
+    ...first,
+    id: 'c2',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+  };
+  const sse = (chunks: unknown[]) =>
+    chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
+  const chunk = (delta: unknown, finish: string | null = null) => ({
+    id: 'c',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'm',
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  });
+  const streamFirst = sse([
+    chunk({ role: 'assistant', reasoning_content: reasoningText }),
+    chunk({ tool_calls: [{ index: 0, ...TOOL_CALL }] }),
+    {
+      ...chunk({}, 'tool_calls'),
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    },
+  ]);
+  const streamSecond = sse([
+    chunk({ role: 'assistant', content: 'done' }),
+    {
+      ...chunk({}, 'stop'),
+      usage: { prompt_tokens: 12, completion_tokens: 2, total_tokens: 14 },
+    },
+  ]);
+
+  async function twoSteps(chain: string, env: Record<string, string>, mode: 'generate' | 'stream') {
+    const bodies: Record<string, unknown>[] = [];
+    const real = globalThis.fetch;
+    let n = 0;
+    globalThis.fetch = (async (_u: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      const streaming = mode === 'stream';
+      const payload = streaming
+        ? n++ === 0
+          ? streamFirst
+          : streamSecond
+        : JSON.stringify(n++ === 0 ? first : second);
+      return new Response(payload, {
+        status: 200,
+        headers: { 'content-type': streaming ? 'text/event-stream' : 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      const llm = createLlm(llmConfigFromEnv({ LLM_CHAIN: chain, ...env }));
+      const args = {
+        prompt: 'find paneer',
+        tools: {
+          lookup: tool({
+            description: 'look something up',
+            inputSchema: jsonSchema<{ q: string }>({
+              type: 'object',
+              properties: { q: { type: 'string' } },
+              required: ['q'],
+            }),
+            execute: async () => ({ found: true }),
+          }),
+        },
+        stopWhen: isStepCount(3),
+      };
+      if (mode === 'generate') {
+        const { result } = await llm.generate(args);
+        expect(result.text).toBe('done');
+      } else {
+        const { result, record } = await llm.stream(args);
+        expect(await result.text).toBe('done');
+        await record;
+      }
+      return bodies;
+    } finally {
+      globalThis.fetch = real;
+    }
+  }
+  const assistantOf = (b: Record<string, unknown>) =>
+    (b.messages as Record<string, unknown>[]).find((m) => m.role === 'assistant')!;
+
+  for (const mode of ['generate', 'stream'] as const) {
+    it(`groq (${mode}): the second request has the assistant tool-call history WITHOUT reasoning_content, everything else intact`, async () => {
+      const bodies = await twoSteps(
+        'groq:openai/gpt-oss-120b',
+        { GROQ_API_KEY: 'gsk_test_key_value' },
+        mode,
+      );
+      expect(bodies).toHaveLength(2);
+      const a = assistantOf(bodies[1]!);
+      expect(a).not.toHaveProperty('reasoning_content');
+      expect(a).toMatchObject({ role: 'assistant', content: null, tool_calls: [TOOL_CALL] });
+      const tool = (bodies[1]!.messages as Record<string, unknown>[]).find(
+        (m) => m.role === 'tool',
+      )!;
+      expect(tool).toMatchObject({ role: 'tool', tool_call_id: 'call_1' });
+      expect(String(tool.content)).toContain('found');
+      expect((bodies[1]!.messages as unknown[])[0]).toMatchObject({
+        role: 'user',
+        content: 'find paneer',
+      });
+      expect(bodies[1]!.max_tokens).toBe(4096); // the explicit cap is still sent on every step
+    });
+  }
+
+  it('control (reproduces the original failure): without the transform the SDK sends reasoning_content back, which is what Groq rejected', async () => {
+    const bodies = await twoSteps('sarvam:sarvam-105b', { SARVAM_API_KEY: 'k' }, 'generate');
+    expect(assistantOf(bodies[1]!)).toMatchObject({ reasoning_content: reasoningText });
+  });
+
+  it('the fix is Groq-only: Gemini keeps the SDK behaviour untouched', async () => {
+    const bodies = await twoSteps('gemini:gemini-2.5-flash', { GEMINI_API_KEY: 'k' }, 'generate');
+    expect(assistantOf(bodies[1]!)).toMatchObject({ reasoning_content: reasoningText });
+  });
+
+  it('dropAssistantReasoning: only assistant messages lose only that property; nothing is mutated; no messages is a no-op', () => {
+    const body = {
+      model: 'm',
+      messages: [
+        { role: 'user', content: 'u', reasoning_content: 'keep (not assistant)' },
+        { role: 'assistant', content: 'a', reasoning_content: 'drop', tool_calls: [TOOL_CALL] },
+        { role: 'tool', tool_call_id: 'call_1', content: '{}' },
+      ],
+    };
+    const before = JSON.stringify(body);
+    const out = dropAssistantReasoning(body) as { messages: Record<string, unknown>[] };
+    expect(JSON.stringify(body)).toBe(before);
+    expect(out.messages[0]).toHaveProperty('reasoning_content');
+    expect(out.messages[1]).toEqual({ role: 'assistant', content: 'a', tool_calls: [TOOL_CALL] });
+    expect(out.messages[2]).toEqual(body.messages[2]);
+    expect(dropAssistantReasoning({ model: 'm' })).toEqual({ model: 'm' });
   });
 });

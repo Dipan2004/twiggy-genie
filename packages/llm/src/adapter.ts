@@ -3,13 +3,14 @@
  * a record. `LLM_CHAIN` is explicit and ordered; the chain is the ONLY source of models (nothing is added implicitly).
  * Fallback happens only on 429 / 503 / timeout after the retries, on 402, and on finish_reason=length. Auth errors
  * (401 / 403, including Sarvam's 403) are surfaced, never papered over. max output tokens is always set explicitly.
+ * What is retried or moved to the next model is ONE model request, never the turn around it: a tool that has run is not run
+ * again, and the next attempt carries the same history with its calls and results.
  */
 import {
   generateText,
   streamText,
   type GenerateTextResult,
   type LanguageModel,
-  type LanguageModelUsage,
   type StreamTextResult,
   type ToolSet,
 } from 'ai';
@@ -21,7 +22,7 @@ import {
   LlmChainExhausted,
   type FallbackEvent,
 } from './errors.js';
-import { costListInr, PRICING, type PricingTable } from './pricing.js';
+import { costListInr, PRICING, type PricingTable, type Tokens } from './pricing.js';
 import { KNOWN_PROVIDERS, modelFromEnv } from './providers/index.js';
 
 type GenArgs = Omit<
@@ -33,7 +34,7 @@ type StreamArgs = Omit<
   'model' | 'maxOutputTokens' | 'maxRetries' | 'abortSignal' | 'timeout' | 'onError'
 >;
 
-/** One model call (with its retries and fallbacks) as the eval report and the cost report see it. */
+/** One generate() or stream() (every step, with its retries and fallbacks) as the eval report and the cost report see it. */
 export interface CallRecord {
   ok: boolean;
   /** the model that answered (or the last one tried, when ok is false) */
@@ -71,9 +72,9 @@ export interface LlmConfig {
   model?: (e: ChainEntry) => LanguageModel;
   /** eval runs: false (default) means a fallback marks the call contaminated */
   allowFallback?: boolean;
-  /** retries of one model on 429 / 503 / timeout before falling back (default 2) */
+  /** retries of one request on 429 / 503 / timeout before falling back (default 2) */
   maxRetries?: number;
-  /** per attempt (default 60 s) */
+  /** per model request (default 60 s) */
   timeoutMs?: number;
   retryBaseMs?: number;
   retryMaxMs?: number;
@@ -113,9 +114,16 @@ export type TextResult = GenerateTextResult<ToolSet, any, any>;
 export type StreamResult = StreamTextResult<ToolSet, any, any>;
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/** Wraps the chain as one model for the SDK's tool loop. */
+type Model = Extract<LanguageModel, { specificationVersion: 'v4' }>;
+
 export interface Llm {
   chain: ChainEntry[];
-  generate(args: GenArgs): Promise<{ result: TextResult; record: CallRecord }>;
+  /** `deadlineMs`: no model request starts, or runs on, after this long */
+  generate(
+    args: GenArgs,
+    o?: { deadlineMs?: number },
+  ): Promise<{ result: TextResult; record: CallRecord }>;
   stream(args: StreamArgs): Promise<{ result: StreamResult; record: Promise<CallRecord> }>;
 }
 
@@ -138,164 +146,200 @@ export function createLlm(cfg: LlmConfig): Llm {
     return m;
   };
 
-  interface Won<T> {
-    value: T;
-    entry: ChainEntry;
+  /** One generate() or stream(). It never goes back to a model it has given up on. */
+  interface Turn {
+    started: number;
+    deadline: number;
+    /** the chain entry in use */
+    at: number;
     events: FallbackEvent[];
     attempts: number;
     retries: number;
-    started: number;
+    /** what each answered request used, cut-off answers included: they are billed too */
+    spent: (Tokens & { entry: ChainEntry; reasoning: number | null })[];
   }
-
-  /** Walk the chain. `attempt` makes one call and reports why it should not be used (finish_reason) if that is so. */
-  async function walk<T>(
-    attempt: (model: LanguageModel) => Promise<{ value: T; finishReason?: string | undefined }>,
-  ): Promise<Won<T>> {
+  const begin = (deadlineMs = Infinity): Turn => {
     const started = now();
-    const events: FallbackEvent[] = [];
-    let attempts = 0;
-    let retries = 0;
-    let last: ChainEntry = cfg.chain[0]!;
-    try {
-      for (const entry of cfg.chain) {
-        last = entry;
-        let tries = 0;
-        for (;;) {
-          tries++;
-          attempts++;
-          try {
-            const r = await attempt(modelOf(entry));
-            if (r.finishReason === 'length') {
-              events.push({ ...entry, reason: 'length', attempts: tries });
-              break;
-            }
-            return { value: r.value, entry, events, attempts, retries, started };
-          } catch (e) {
-            const v = classify(e);
-            if (v.kind === 'auth') throw new LlmAuthError(entry.provider, entry.model, v.status);
-            if (v.kind === 'fatal')
-              throw new LlmCallError(
-                entry.provider,
-                entry.model,
-                v.status,
-                redact(e instanceof Error ? `${e.name}: ${e.message}` : 'non-error thrown'),
-              );
-            if (v.kind === 'retry' && tries <= maxRetries) {
-              retries++;
-              const backoff = Math.min(
-                (cfg.retryBaseMs ?? 500) * 2 ** (tries - 1),
-                cfg.retryMaxMs ?? 8000,
-              );
-              await sleep(Math.min(v.retryAfterMs ?? backoff, cfg.retryMaxMs ?? 8000));
-              continue;
-            }
-            events.push({
-              ...entry,
-              reason: v.reason,
-              ...(v.status !== undefined ? { status: v.status } : {}),
-              attempts: tries,
-            });
-            break;
+    return {
+      started,
+      deadline: started + deadlineMs,
+      at: 0,
+      events: [],
+      attempts: 0,
+      retries: 0,
+      spent: [],
+    };
+  };
+  const entryOf = (t: Turn) => cfg.chain[Math.min(t.at, cfg.chain.length - 1)]!;
+
+  /** Get one request answered. `attempt` sends it and reports why the answer should not be used (finish_reason) if that is so. */
+  async function walk<T>(
+    t: Turn,
+    attempt: (
+      entry: ChainEntry,
+      timeoutMs: number,
+    ) => Promise<{ value: T; finishReason?: string | undefined }>,
+  ): Promise<T> {
+    for (; t.at < cfg.chain.length; t.at++) {
+      const entry = entryOf(t);
+      let tries = 0;
+      for (;;) {
+        const left = t.deadline === Infinity ? Infinity : t.deadline - now();
+        if (left <= 0) {
+          t.events.push({ ...entry, reason: 'timeout', attempts: tries });
+          throw new LlmChainExhausted(t.events);
+        }
+        tries++;
+        t.attempts++;
+        try {
+          const r = await attempt(entry, Math.ceil(Math.min(timeoutMs, left)));
+          if (r.finishReason !== 'length') return r.value;
+          t.events.push({ ...entry, reason: 'length', attempts: tries });
+          break;
+        } catch (e) {
+          const v = classify(e);
+          if (v.kind === 'auth') throw new LlmAuthError(entry.provider, entry.model, v.status);
+          if (v.kind === 'fatal') throw fatal(entry, e, v.status);
+          if (v.kind === 'retry' && tries <= maxRetries) {
+            t.retries++;
+            const backoff = Math.min(
+              (cfg.retryBaseMs ?? 500) * 2 ** (tries - 1),
+              cfg.retryMaxMs ?? 8000,
+            );
+            await sleep(Math.min(v.retryAfterMs ?? backoff, cfg.retryMaxMs ?? 8000));
+            continue;
           }
+          t.events.push({
+            ...entry,
+            reason: v.reason,
+            ...(v.status !== undefined ? { status: v.status } : {}),
+            attempts: tries,
+          });
+          break;
         }
       }
-      throw new LlmChainExhausted(events);
-    } catch (e) {
-      cfg.onRecord?.(failure(last, e, events, attempts, retries, now() - started));
-      throw e;
     }
+    throw new LlmChainExhausted(t.events);
   }
 
-  const failure = (
-    e: ChainEntry,
-    err: unknown,
-    events: FallbackEvent[],
-    attempts: number,
-    retries: number,
-    latency: number,
-  ): CallRecord => ({
-    ok: false,
-    ...e,
-    finish_reason: null,
-    input_tokens: null,
-    output_tokens: null,
-    reasoning_tokens: null,
-    cached_tokens: null,
-    latency_ms: Math.round(latency),
-    attempts,
-    retries,
-    fallback_events: events,
-    contaminated: events.length > 0 && !cfg.allowFallback,
-    max_output_tokens: cfg.maxOutputTokens,
-    cost_list_inr: null,
-    cost_billed_inr: null,
-    pricing_version: pricing.version,
-    pricing_missing: !pricing.models[`${e.provider}:${e.model}`],
-    error_class: err instanceof Error ? err.name : 'unknown',
-  });
+  const fatal = (entry: ChainEntry, e: unknown, status?: number) =>
+    new LlmCallError(
+      entry.provider,
+      entry.model,
+      status,
+      redact(e instanceof Error ? `${e.name}: ${e.message}` : 'non-error thrown'),
+    );
 
-  function success(
-    w: Won<unknown>,
-    usage: LanguageModelUsage,
-    finish: string | undefined,
-  ): CallRecord {
-    const t = {
-      input: usage.inputTokens ?? null,
-      cached: usage.inputTokenDetails.cacheReadTokens ?? null,
-      output: usage.outputTokens ?? null,
+  function finish(t: Turn, end: { reason: string | undefined } | { error: Error }): CallRecord {
+    const ok = 'reason' in end;
+    const entry = entryOf(t);
+    const total = (k: 'input' | 'output' | 'cached' | 'reasoning') => {
+      const known = t.spent.map((s) => s[k]).filter((n) => n !== null);
+      return known.length ? known.reduce((a, b) => a + b, 0) : null;
     };
-    const list = costListInr(w.entry.provider, w.entry.model, t, pricing, cfg.usdInr);
+    // each request at the price of the model that answered it. Unknown once a turn has failed: the last request may be billed
+    const cost = (billed: boolean) =>
+      ok
+        ? t.spent.reduce<number | null>((sum, s) => {
+            const c =
+              billed && free.has(s.entry.provider)
+                ? 0
+                : costListInr(s.entry.provider, s.entry.model, s, pricing, cfg.usdInr);
+            return sum === null || c === null ? null : sum + c;
+          }, 0)
+        : null;
     const r: CallRecord = {
-      ok: true,
-      ...w.entry,
-      finish_reason: finish ?? null,
-      input_tokens: t.input,
-      output_tokens: t.output,
-      reasoning_tokens: usage.outputTokenDetails.reasoningTokens ?? null,
-      cached_tokens: t.cached,
-      latency_ms: Math.round(now() - w.started),
-      attempts: w.attempts,
-      retries: w.retries,
-      fallback_events: w.events,
-      contaminated: w.events.length > 0 && !cfg.allowFallback,
+      ok,
+      ...entry,
+      finish_reason: ok ? (end.reason ?? null) : null,
+      input_tokens: total('input'),
+      output_tokens: total('output'),
+      reasoning_tokens: total('reasoning'),
+      cached_tokens: total('cached'),
+      latency_ms: Math.round(now() - t.started),
+      attempts: t.attempts,
+      retries: t.retries,
+      fallback_events: t.events,
+      contaminated: t.events.length > 0 && !cfg.allowFallback,
       max_output_tokens: cfg.maxOutputTokens,
-      cost_list_inr: list,
-      cost_billed_inr: free.has(w.entry.provider) ? 0 : list,
+      cost_list_inr: cost(false),
+      cost_billed_inr: cost(true),
       pricing_version: pricing.version,
-      pricing_missing: !pricing.models[`${w.entry.provider}:${w.entry.model}`],
-      error_class: null,
+      pricing_missing: [entry, ...t.spent.map((s) => s.entry)].some(
+        (e) => !pricing.models[`${e.provider}:${e.model}`],
+      ),
+      error_class: ok ? null : end.error.name,
     };
     cfg.onRecord?.(r);
     return r;
   }
+  /** Records the failure and gives back the error to throw. */
+  const fail = (t: Turn, e: unknown): Error => {
+    const error =
+      e instanceof LlmAuthError || e instanceof LlmCallError || e instanceof LlmChainExhausted
+        ? e
+        : fatal(entryOf(t), e);
+    finish(t, { error });
+    return error;
+  };
 
   return {
     chain: cfg.chain,
-    /** One answer. Retries, then falls back down the chain on the closed list of reasons. */
-    async generate(args: GenArgs) {
-      const w = await walk(async (model) => {
+    /** One answer, tools included. Each model request is retried, then falls back down the chain on the closed list of reasons. */
+    async generate(args: GenArgs, o: { deadlineMs?: number } = {}) {
+      const t = begin(o.deadlineMs);
+      const model: Model = {
+        specificationVersion: 'v4',
+        provider: 'chain',
+        modelId: 'chain',
+        supportedUrls: {},
+        doGenerate: (request) =>
+          walk(t, async (entry, ms) => {
+            const timeout = AbortSignal.timeout(ms);
+            const value = await (modelOf(entry) as Model).doGenerate({
+              ...request,
+              abortSignal: request.abortSignal
+                ? AbortSignal.any([request.abortSignal, timeout])
+                : timeout,
+            });
+            t.spent.push({
+              entry,
+              input: value.usage.inputTokens.total ?? null,
+              cached: value.usage.inputTokens.cacheRead ?? null,
+              output: value.usage.outputTokens.total ?? null,
+              reasoning: value.usage.outputTokens.reasoning ?? null,
+            });
+            return { value, finishReason: value.finishReason.unified };
+          }),
+        doStream: () => Promise.reject(new Error('generate() does not stream')),
+      };
+      try {
         const result = await generateText({
           ...args,
           model,
           maxOutputTokens: cfg.maxOutputTokens,
           maxRetries: 0,
-          timeout: timeoutMs,
         } as Parameters<typeof generateText>[0]);
-        return { value: result, finishReason: result.finishReason };
-      });
-      const record = success(w, w.value.totalUsage ?? w.value.usage, w.value.finishReason);
-      return { result: w.value as TextResult, record };
+        return {
+          result: result as TextResult,
+          record: finish(t, { reason: result.finishReason }),
+        };
+      } catch (e) {
+        throw fail(t, e);
+      }
     },
     /**
      * A streamed answer. A model that fails BEFORE its first part is retried / replaced like generate(); once a part has
-     * been delivered the call is committed to that model (a length cut-off mid-stream is only recorded, not replaced).
+     * been delivered, and so before any tool can run, the call is committed to that model (a length cut-off mid-stream or a
+     * failure in a later step is not retried or replaced).
      * `record` settles when the stream has finished.
      */
     async stream(args: StreamArgs): Promise<{ result: StreamResult; record: Promise<CallRecord> }> {
-      const w = await walk(async (model) => {
+      const t = begin();
+      const result = await walk(t, async (entry) => {
         const result = streamText({
           ...args,
-          model,
+          model: modelOf(entry),
           maxOutputTokens: cfg.maxOutputTokens,
           maxRetries: 0,
           timeout: timeoutMs,
@@ -308,12 +352,23 @@ export function createLlm(cfg: LlmConfig): Llm {
           first = await peek.next();
         await peek.return?.();
         if (!first.done && first.value.type === 'error') throw first.value.error;
-        return { value: result };
+        return { value: result as StreamResult };
+      }).catch((e: unknown) => {
+        throw fail(t, e);
       });
-      const result = w.value as StreamResult;
-      const record = Promise.all([result.totalUsage, result.finishReason]).then(([u, f]) =>
-        success(w, u, f),
-      );
+      const record = Promise.all([result.totalUsage, result.finishReason]).then(([u, f]) => {
+        t.spent.push({
+          entry: entryOf(t),
+          input: u.inputTokens ?? null,
+          cached: u.inputTokenDetails.cacheReadTokens ?? null,
+          output: u.outputTokens ?? null,
+          reasoning: u.outputTokenDetails.reasoningTokens ?? null,
+        });
+        return finish(t, { reason: f });
+      });
+      // a caller that only reads the stream and drops `record` must not get an unhandled rejection when the stream breaks;
+      // a caller that awaits `record` still sees the rejection
+      record.catch(() => undefined);
       return { result, record };
     },
   };

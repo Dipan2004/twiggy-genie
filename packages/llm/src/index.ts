@@ -24,4 +24,9 @@ export {
   type PricingTable,
   type Tokens,
 } from './pricing.js';
-export { KNOWN_PROVIDERS, modelFromEnv, PROVIDERS } from './providers/index.js';
+export {
+  dropAssistantReasoning,
+  KNOWN_PROVIDERS,
+  modelFromEnv,
+  PROVIDERS,
+} from './providers/index.js';

@@ -53,7 +53,7 @@ export interface FallbackEvent {
   model: string;
   reason: FallbackReason;
   status?: number;
-  /** calls made to this model before giving up on it */
+  /** tries of the request that made us give up on this model */
   attempts: number;
 }
 

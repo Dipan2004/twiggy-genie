@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-23.1",
+  "version": "2026-12-23.2",
   "note": "LIST prices per 1,000,000 tokens, recorded for cost reporting even where the provider's free tier bills nothing. EVERY entry is verified:false: they come from a web search on 2026-12-23 where sources disagree (see each note). The owner must confirm them against the provider's own pricing page before any cost figure is reported. A model with no entry yields cost_list_inr = null, never 0.",
   "usd_inr": {
     "rate": 85,
@@ -30,7 +30,31 @@
       "cached_input": 0.25,
       "output": 25,
       "verified": false,
-      "note": "Introductory pricing through the end of 2026. Sarvam's chat-completion table elsewhere lists 4 / 2.5 / 16."
+      "note": "Published rate on Sarvam's pricing pages (docs.sarvam.ai/api/getting-started/pricing and two identical copies, undated): INR 10 input / 0.25 cached input / 25 output per 1M tokens, 'introductory pricing' through the end of 2026; the later price is not published. An earlier search snippet quoted 4 / 2.5 / 16: that figure appears on no official page read. Not confirmed against this account's billing."
+    },
+    "sarvam-v2:sarvam-105b": {
+      "currency": "INR",
+      "input": 10,
+      "cached_input": 0.25,
+      "output": 25,
+      "verified": false,
+      "note": "Sarvam pricing page (docs.sarvam.ai/api/getting-started/pricing, undated), INR per 1M tokens, excl. GST; reasoning tokens bill as output. Introductory pricing through the end of 2026; the later price is not published."
+    },
+    "sarvam-v2:glm5.3-flash": {
+      "currency": "INR",
+      "input": 13.5,
+      "cached_input": 2.5,
+      "output": 45,
+      "verified": false,
+      "note": "Sarvam pricing page (docs.sarvam.ai/api/getting-started/pricing, undated), INR per 1M tokens, excl. GST; reasoning tokens bill as output."
+    },
+    "sarvam-v2:deepseekv4.1-flash-1214": {
+      "currency": "INR",
+      "input": 14,
+      "cached_input": 0.25,
+      "output": 55,
+      "verified": false,
+      "note": "Sarvam pricing page (docs.sarvam.ai/api/getting-started/pricing, undated), INR per 1M tokens, excl. GST; reasoning tokens bill as output. Introductory pricing through the end of 2026."
     }
   }
 }
