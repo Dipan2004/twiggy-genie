@@ -1,4 +1,5 @@
 import { isDbTimeout, type Pool } from '@twiggy/db';
+import type { Llm } from '@twiggy/llm';
 import { Hono } from 'hono';
 import type { Logger } from 'pino';
 import { createHasher, type Hasher } from './auth/hasher.js';
@@ -8,6 +9,8 @@ import type { ServerConfig } from './config.js';
 import { errorBody, HttpError } from './http.js';
 import { mcpRoutes } from './mcp/index.js';
 import { authRoutes } from './routes/auth.js';
+import { chatRoutes } from './routes/chat.js';
+import { webRoutes } from './routes/web.js';
 import { evalTokenRoutes } from './routes/evalToken.js';
 import { cartRoutes } from './routes/cart.js';
 import { orderRoutes } from './routes/orders.js';
@@ -21,6 +24,10 @@ export interface AppDeps {
   hasher?: Hasher;
   /** MCP tool services (T08-T11). Missing tools answer NOT_IMPLEMENTED. */
   handlers?: Partial<ToolHandlers>;
+  /** The Genie's model adapter (T13). Absent = /api/chat answers 503 and nothing else changes. */
+  llm?: Llm;
+  /** How the Genie reaches /mcp (default: real fetch to GENIE_MCP_URL). Tests route it into this app. */
+  mcpFetch?: typeof fetch;
 }
 
 /**
@@ -36,6 +43,8 @@ export function createApp({
   logger,
   hasher = createHasher(config.hashMaxInFlight, config.hashMaxQueue),
   handlers,
+  llm,
+  mcpFetch,
 }: AppDeps): App {
   const app = new Hono();
   let lastCleanupAttempt = 0;
@@ -76,6 +85,8 @@ export function createApp({
   app.route('/api/eval/token', evalTokenRoutes(pool, config));
   app.route('/api/auth', authRoutes(pool, config, hasher));
   app.route('/api/profile', profileRoutes(pool, config));
+  app.route('/api/chat', chatRoutes({ pool, config, llm, mcpFetch }));
+  app.route('/api/web', webRoutes(pool, config));
   app.route('/api/cart', cartRoutes(pool));
   app.route('/api/orders', orderRoutes({ pool, simSpeedup: config.simSpeedup }));
 

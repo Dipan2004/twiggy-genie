@@ -39,4 +39,6 @@ See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md`
 ## Status
 Architecture frozen 2026-12-22. Verified in this package: DDL test, dataset assertions. Not yet verified (needs the build): everything listed under "Unverified" in `docs/ASSUMPTIONS.md`.
 
+**Spending limits.** The web assistant reads a limit from your own words ("under ₹300") and the server enforces it; if it is unclear it asks, and the preview shows the limit that applied. Other MCP clients must pass the limit themselves (`order_cap_inr` or `max_total_inr`): the server enforces only the limits it is given.
+
 *This README is replaced by the final submission README (token instructions, client setup, eval results, honest limits) in task T20.*

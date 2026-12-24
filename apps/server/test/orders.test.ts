@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { McpToolError } from '../src/mcp/errors.ts';
 import { addToCartIn, placeOrderIn, previewOrderIn } from '../src/mcp/schemas.ts';
-import { addToCart, viewCart } from '../src/services/cart.ts';
+import { addToCart, viewCart, setStatedLimit } from '../src/services/cart.ts';
 import { placeOrder, previewOrder, type OrderDeps } from '../src/services/orders.ts';
 import { call, harness, stopServer, type Harness } from './helpers.ts';
 
@@ -327,6 +327,55 @@ describe('revalidation at preview (P0-17)', () => {
       [d],
     );
     expect((await fail(pv(u))).code).toBe('RESTAURANT_CLOSED');
+  });
+});
+
+describe('a limit stated in chat (A73): setStatedLimit', () => {
+  const open = (u: U) =>
+    h.pool.query(
+      `SELECT id, version, order_cap_inr FROM carts WHERE user_id = $1 AND status = 'OPEN'`,
+      [u.id],
+    );
+  it('creates the cart if there is none, retires the active preview, and does nothing when unchanged', async () => {
+    const fresh = await user();
+    await setStatedLimit(h.pool, fresh.id, 300);
+    expect((await open(fresh)).rows).toMatchObject([{ order_cap_inr: 300 }]);
+    const { u } = await ready(200);
+    const p = await pv(u);
+    const v = (await open(u)).rows[0].version;
+    await setStatedLimit(h.pool, u.id, 150);
+    expect((await open(u)).rows[0].version).toBeGreaterThan(v);
+    expect(await statusOf(p.confirmation_id)).toBe('SUPERSEDED');
+    expect((await audit(u, 'preview_superseded')).some((x) => x.reason === 'limit_changed')).toBe(
+      true,
+    );
+    expect((await fail(pl(u, p.confirmation_id))).code).toBe('PREVIEW_SUPERSEDED');
+    expect((await fail(pv(u))).code).toBe('BLOCKED_BY_CAP');
+    await setStatedLimit(h.pool, u.id, 250);
+    const again = await pv(u);
+    await setStatedLimit(h.pool, u.id, 250);
+    expect((await pl(u, again.confirmation_id)).idempotent_replay).toBe(false);
+  });
+  it('races with place_order: either the order came first, or it was refused; never an order above a limit set before it', async () => {
+    let placed = 0;
+    for (let i = 0; i < 25; i++) {
+      const { u } = await ready(200);
+      const p = await pv(u);
+      const [o] = await Promise.all([
+        pl(u, p.confirmation_id).then(
+          () => 'placed',
+          (e: { body?: { code: string } }) => e.body?.code,
+        ),
+        setStatedLimit(h.pool, u.id, 150),
+      ]);
+      const n = await nOrders(u);
+      expect(['placed', 'PREVIEW_SUPERSEDED', 'CART_STALE']).toContain(o);
+      expect(n).toBe(o === 'placed' ? 1 : 0);
+      placed += n;
+      // whichever won, the limit now stands on the open cart
+      expect((await open(u)).rows).toMatchObject([{ order_cap_inr: 150 }]);
+    }
+    expect(placed).toBeLessThanOrEqual(25);
   });
 });
 

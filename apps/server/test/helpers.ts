@@ -2,7 +2,7 @@
 import { createPool, importDataset, loadDataset, migrate, type Pool } from '@twiggy/db';
 import pino from 'pino';
 import { startTestServer, type TestServer } from '../../../packages/db/test/pgServer.ts';
-import { createApp } from '../src/app.ts';
+import { createApp, type AppDeps } from '../src/app.ts';
 import type { ToolHandlers } from '../src/mcp/registry.ts';
 import { bearerAuth } from '../src/middleware/auth.ts';
 import { loadServerConfig, type ServerConfig } from '../src/config.ts';
@@ -21,6 +21,7 @@ let seeded: Awaited<ReturnType<typeof loadDataset>> | undefined;
 export async function harness(
   env: Record<string, string> = {},
   handlers?: Partial<ToolHandlers>,
+  extra: Partial<AppDeps> = {},
 ): Promise<Harness> {
   server ??= await startTestServer();
   const pool = await createPool({
@@ -38,7 +39,17 @@ export async function harness(
     SIGNUP_IP_LIMIT: '100000',
     ...env,
   });
-  const app = createApp({ pool, config, logger, handlers });
+  // the Genie reaches /mcp over HTTP: here the request goes straight into this app (still a real HTTP request/response)
+  const mcpFetch = ((u: string | URL | Request, i?: RequestInit) =>
+    app.fetch(new Request(u, i))) as typeof fetch;
+  const app: ReturnType<typeof createApp> = createApp({
+    pool,
+    config,
+    logger,
+    handlers,
+    mcpFetch,
+    ...extra,
+  });
   // Test-only probe of the bearer plane (T07 mounts the same middleware on /mcp).
   app.get('/_test/bearer', bearerAuth(pool), (c) => c.json({ user_id: c.get('userId') }));
   app.get('/_test/bearer-scoped', bearerAuth(pool, { scope: 'admin:x' }), (c) =>

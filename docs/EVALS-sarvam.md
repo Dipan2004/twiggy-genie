@@ -2,6 +2,8 @@
 
 ## Provider benchmark (S3-lite, T14)
 
+> **Read these scores with care.** The benchmark carried only the last step of each turn into the next one, so in multi-turn scenarios the models did not see their earlier tool calls and tool results. The scores below are affected (gates 1 and 3 most likely; by how much is not known) and are not a clean comparison of model quality. The results are left as recorded. Full explanation: `docs/DEVIATIONS.md`, "FINDING ABOUT THE T14 BENCHMARK".
+
 <!-- provider-bench:start -->
 Run 2026-12-23: 8 scripted scenarios + 6 adversarial, x2 repeats, max output 4096, pricing 2026-12-23.2 (list prices are UNVERIFIED, see ASSUMPTIONS A54).
 

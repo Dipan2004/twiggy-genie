@@ -40,7 +40,7 @@ export interface Profile {
   budget_inr: number | null;
 }
 
-async function loadProfile(db: Pool | Tx, userId: string): Promise<Profile> {
+export async function loadProfile(db: Pool | Tx, userId: string): Promise<Profile> {
   const { rows } = await db.query<{
     diet: string;
     allergens: string[];
@@ -130,7 +130,8 @@ export async function viewCart(
 }
 
 /**
- * THE order-cap setter (HANDOFF §5.3): add_to_cart.order_cap_inr and preview_order.max_total_inr (T10) both call this.
+ * THE order-cap setter (HANDOFF §5.3): add_to_cart.order_cap_inr and preview_order.max_total_inr (T10) and
+ * setStatedLimit (the chat) all call this.
  * The caller holds the cart row lock. Lowering is silent; raising writes audit_log(cap_raised); the version bump is the
  * carts_cap_bump trigger's job (it fires on any change of order_cap_inr).
  */
@@ -139,8 +140,8 @@ export async function setOrderCap(
   cart: { id: string; order_cap_inr: number | null },
   userId: string,
   profileBudgetInr: number | null,
-  value: number,
-  source: 'add_to_cart' | 'preview_order',
+  value: number | null,
+  source: 'add_to_cart' | 'preview_order' | 'chat',
 ): Promise<'RAISED' | 'LOWERED' | 'UNCHANGED'> {
   const change = classifyCapChange(cart.order_cap_inr, profileBudgetInr, value);
   if (change === 'UNCHANGED') return change;
@@ -191,6 +192,66 @@ function blockedError(dishId: string, d: DishDecision): McpToolError {
   );
 }
 
+/**
+ * Get or create the single OPEN cart, then lock it: all mutations of this cart are serialised from here on.
+ * A concurrent place_order can turn the cart we are waiting for into ORDERED: the lock then returns no row (the
+ * OPEN condition is re-checked after the wait), and the next attempt, on a fresh snapshot, creates a new cart.
+ */
+async function lockOpenCart(tx: Tx, userId: string): Promise<CartRow> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await tx.query(
+      `INSERT INTO carts (user_id) VALUES ($1) ON CONFLICT (user_id) WHERE status = 'OPEN' DO NOTHING`,
+      [userId],
+    );
+    const cart = (await tx.query<CartRow>(`${OPEN_CART} FOR UPDATE`, [userId])).rows[0];
+    if (cart) return cart;
+  }
+  throw new Error('could not lock an open cart');
+}
+
+/** The active preview was shown under another limit: it can never be placed. The caller holds the cart lock (cart -> preview). */
+const retirePreview = (tx: Tx, cartId: string, userId: string, reason: string) =>
+  tx.query(
+    `WITH old AS (UPDATE order_previews SET status = 'SUPERSEDED' WHERE cart_id = $1 AND status = 'ACTIVE' RETURNING id)
+     INSERT INTO audit_log (user_id, kind, detail)
+     SELECT $2, 'preview_superseded', jsonb_build_object('preview_id', id, 'reason', $3::text) FROM old`,
+    [cartId, userId, reason],
+  );
+
+/**
+ * The limit the human stated in chat, on their open cart (created if needed, so a limit can come before any dish). A change
+ * retires the active preview; so does an answer to the limit question (`answer`), even if it names the limit already set.
+ * null ("no limit") drops only the limit of this order: the profile budget is never touched here, and applies again.
+ */
+export async function setStatedLimit(
+  pool: Pool,
+  userId: string,
+  inr: number | null,
+  answer = false,
+): Promise<void> {
+  await withTx(
+    async (tx) => {
+      const { budget_inr } = await loadProfile(tx, userId);
+      const cart = await lockOpenCart(tx, userId);
+      const change = await setOrderCap(tx, cart, userId, budget_inr, inr, 'chat');
+      if (change === 'UNCHANGED' && !answer) return;
+      await retirePreview(tx, cart.id, userId, 'limit_changed');
+    },
+    { pool },
+  );
+}
+
+/** The human's limit is unclear and the server is asking: what was shown before the question can no longer be placed. */
+export async function retireForLimitQuestion(pool: Pool, userId: string): Promise<void> {
+  await withTx(
+    async (tx) => {
+      const cart = (await tx.query<CartRow>(`${OPEN_CART} FOR UPDATE`, [userId])).rows[0];
+      if (cart) await retirePreview(tx, cart.id, userId, 'limit_unclear');
+    },
+    { pool },
+  );
+}
+
 export async function addToCart(
   pool: Pool,
   userId: string,
@@ -200,18 +261,7 @@ export async function addToCart(
   return withTx(
     async (tx) => {
       const p = await loadProfile(tx, userId);
-      // get-or-create the single OPEN cart, then lock it: all mutations of this cart are serialised from here on
-      // A concurrent place_order can turn the cart we are waiting for into ORDERED: the lock then returns no row (the
-      // OPEN condition is re-checked after the wait), and the next attempt, on a fresh snapshot, creates a new cart.
-      let cart: CartRow | undefined;
-      for (let attempt = 0; attempt < 3 && !cart; attempt++) {
-        await tx.query(
-          `INSERT INTO carts (user_id) VALUES ($1) ON CONFLICT (user_id) WHERE status = 'OPEN' DO NOTHING`,
-          [userId],
-        );
-        cart = (await tx.query<CartRow>(`${OPEN_CART} FOR UPDATE`, [userId])).rows[0];
-      }
-      if (!cart) throw new Error('could not lock an open cart');
+      const cart = await lockOpenCart(tx, userId);
 
       // request_id dedup (A46): a repeat inside the window changes nothing and reports idempotent_replay
       if (input.request_id) {

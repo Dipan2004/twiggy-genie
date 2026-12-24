@@ -234,6 +234,26 @@ export async function findBearer(pool: Pool, raw: string): Promise<BearerAuth | 
   return toAuth(t);
 }
 
+/** A short-lived `agent` token for ONE Genie turn: the agent calls /mcp as the user, nothing more. Revoke it when the turn ends. */
+export async function mintAgentToken(
+  db: Db,
+  userId: string,
+  ttlSeconds: number,
+): Promise<{ token: string; id: string }> {
+  const { token, hash } = newToken('agent');
+  const { rows } = await db.query<{ id: string }>(
+    `INSERT INTO api_tokens (user_id, kind, token_hash, label, expires_at)
+     VALUES ($1, 'agent', $2, 'genie-turn', now() + make_interval(secs => $3)) RETURNING id`,
+    [userId, hash, ttlSeconds],
+  );
+  return { token, id: rows[0]!.id };
+}
+export async function revokeToken(db: Db, id: string): Promise<void> {
+  await db.query('UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL', [
+    id,
+  ]);
+}
+
 // ───────────── eval users ─────────────
 const EVAL_LOCK = 7_000_001; // pg_advisory_xact_lock key: serialises cap check + eviction + insert for eval mints only
 

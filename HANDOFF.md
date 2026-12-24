@@ -151,6 +151,7 @@ Cookie sessions (`web_sessions`) never work on `/mcp`; bearer tokens (`api_token
 - `/api/chat` creates/loads a conversation, mints or reuses an `agent` token for the user, runs the agent loop over `/mcp`, streams text + tool trace.
 - **Approval state** is a row in `conversation_approvals`, created **only** by `/api/chat` code from the human's raw message (or an Approve click) after verifying the previous assistant turn displayed that exact preview. Any cart mutation invalidates it. A per-conversation `pg_advisory_xact_lock` serialises turns. The runtime strips/overrides model-emitted `confirm_*`, `request_id`, and cap arguments, setting them from server state.
 - `place_order` is only callable when a live approval row exists for the current preview; otherwise the runtime refuses before the call reaches `/mcp`.
+- **Pending budget clarification is scoped to Genie chat** (accepted by the owner, 2026-12-24; D14, `docs/ASSUMPTIONS.md` A83). While the server's limit question is open, `/api/chat` allows no preview, approval or order. Independent MCP clients are not blocked by it; the budget rules of §5.3 (profile budget, cart limit, `total_inr ≤ effective_cap`) still bind every client. **Revisit when personal MCP token support is introduced:** reassess shared enforcement across MCP clients using the same cart.
 - Spend controls: login required; `PER_USER_DAILY_MESSAGES`; a **global daily spend counter in the DB** (`DAILY_LLM_BUDGET_INR`) with a kill switch returning a polite "demo budget reached". The MCP/REST surface never calls an LLM, so budget exhaustion cannot fail hidden tests.
 - Delivery of status: the tracking card polls `GET /api/orders/:id` every 3 s; upgrade to SSE only after G3 and only if time remains.
 
@@ -217,6 +218,7 @@ Cut order if behind: bonus → SSE → UI polish → extended tests. **Never cut
 | D11 | `users.delivery_address` (+ `orders.delivery_address` snapshot); signup/profile support it; never a tool input; ETA unchanged | M1 requires "profile with address"; schema had only city/lat/lng. DDL test 42/42 [R] |
 | D12 | Diet value `eggetarian` (was `egg`); `outputSchema` required on all 8 tools; `₹2,000` rule confirmed as strictly "above" | Conformance to the brief's eval-token contract, M3 and M5 |
 | D13 | Promote P0-17 to @submission (39 submission, 19 extended); require a valid delivery address for human signup and support address changes, while allowing NULL for eval-token users | Owner final clarification: profile-change allergen revalidation is submission-critical; database constraint and DDL checks enforce the human/eval distinction (48/48); MCP inputs, order snapshots and preview fingerprints unchanged |
+| D14 | Pending budget clarification is enforced in Genie chat only, not across independent MCP clients (§8, A83) | Owner decision. Chat users cannot obtain personal MCP tokens and evaluation tokens cannot authenticate to chat, so no outside client shares a chat user's cart today. Revisit when personal MCP token support is introduced |
 
 ---
 

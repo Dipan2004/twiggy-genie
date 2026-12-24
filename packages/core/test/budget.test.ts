@@ -357,4 +357,14 @@ describe('classifyCapChange (the one definition of a raise)', () => {
   ] as const)('previous %s, profile %s, next %s => %s', (prev, l1, next, want) => {
     expect(classifyCapChange(prev, l1, next)).toBe(want);
   });
+
+  it.each<[number | null, number | null, string]>([
+    [300, null, 'RAISED'], // nothing limits the order any more
+    [300, 500, 'RAISED'], // the profile budget is higher
+    [700, 500, 'LOWERED'], // the profile budget is lower
+    [null, 500, 'UNCHANGED'],
+    [null, null, 'UNCHANGED'],
+  ])('dropping the order cap: previous %j, profile %j -> %s', (prev, l1, want) => {
+    expect(classifyCapChange(prev, l1, null)).toBe(want);
+  });
 });

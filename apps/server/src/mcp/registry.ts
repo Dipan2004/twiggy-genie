@@ -46,7 +46,7 @@ export const TOOLS = {
   }),
   add_to_cart: def({
     description:
-      "Add, set or remove a dish (dish_id like D0001) in the signed-in user's single-restaurant cart. Blocked dishes are refused with a reason. Optional order_cap_inr sets a spending cap.",
+      "Add, set or remove a dish (dish_id like D0001) in the signed-in user's single-restaurant cart. Blocked dishes are refused with a reason. If the user stated a spending limit for the order, pass it as order_cap_inr: the server enforces only the limits it is given.",
     input: S.addToCartIn,
     output: S.addToCartOut,
   }),
@@ -57,7 +57,7 @@ export const TOOLS = {
   }),
   preview_order: def({
     description:
-      'Preview the order and get a confirmation_id. Nothing is ordered yet. Show the total and delivery details to the user, then call place_order only after the user confirms.',
+      'Preview the order and get a confirmation_id. Nothing is ordered yet. If the user stated a spending limit, pass it as max_total_inr; effective_cap_inr is the limit applied (null = none). Show the total and delivery details to the user, then call place_order only after the user confirms.',
     input: S.previewOrderIn,
     output: S.previewOrderOut,
   }),

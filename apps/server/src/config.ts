@@ -53,6 +53,20 @@ export interface ServerConfig {
   secureCookies: boolean;
   /** Browser Origins allowed on cookie routes and /mcp. Always includes APP_ORIGIN. */
   allowedOrigins: string[];
+  /** A59 (T15): chat messages one user may send per UTC day (PER_USER_DAILY_MESSAGES). */
+  genieUserDailyMessages: number;
+  /** A59: global LLM list-cost kill-switch per UTC day, INR (DAILY_LLM_BUDGET_INR). */
+  dailyLlmBudgetInr: number;
+  /** A59: counted against the daily budget when a turn's cost is unknown, INR (GENIE_UNPRICED_TURN_INR). */
+  genieUnpricedTurnInr: number;
+  /** A1: the numeric spice_min that the Genie prompt maps "spicy" to. Never used by the server's own tools (SPICY_MIN). */
+  spicyMin: number;
+  /** Where the Genie reaches /mcp over HTTP (GENIE_MCP_URL; default this process on PORT). */
+  genieMcpUrl: string;
+  /** A59: one chat turn, including waiting for the conversation lock (GENIE_TURN_TIMEOUT_MS). */
+  genieTurnTimeoutMs: number;
+  /** A60: chat turns running at once in this process (GENIE_MAX_CONCURRENT_TURNS). Each holds one pooled connection for the whole turn and needs another for /mcp, so keep it well under DB_POOL_MAX. */
+  genieMaxConcurrentTurns: number;
 }
 
 const int = (v: string | undefined, d: number, name: string, min: number, max: number): number => {
@@ -123,5 +137,30 @@ export function loadServerConfig(
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     secureCookies: bool(env.COOKIE_SECURE, 'COOKIE_SECURE') ?? !local,
     allowedOrigins: [...new Set(origins)],
+    genieUserDailyMessages: int(
+      env.PER_USER_DAILY_MESSAGES,
+      40,
+      'PER_USER_DAILY_MESSAGES',
+      1,
+      100_000,
+    ),
+    dailyLlmBudgetInr: int(env.DAILY_LLM_BUDGET_INR, 20, 'DAILY_LLM_BUDGET_INR', 0, 1_000_000),
+    genieUnpricedTurnInr: int(env.GENIE_UNPRICED_TURN_INR, 1, 'GENIE_UNPRICED_TURN_INR', 0, 1000),
+    spicyMin: int(env.SPICY_MIN, 3, 'SPICY_MIN', 0, 5),
+    genieMcpUrl: env.GENIE_MCP_URL?.trim() || `http://127.0.0.1:${env.PORT ?? 3000}/mcp`,
+    genieMaxConcurrentTurns: int(
+      env.GENIE_MAX_CONCURRENT_TURNS,
+      4,
+      'GENIE_MAX_CONCURRENT_TURNS',
+      1,
+      100,
+    ),
+    genieTurnTimeoutMs: int(
+      env.GENIE_TURN_TIMEOUT_MS,
+      120_000,
+      'GENIE_TURN_TIMEOUT_MS',
+      5000,
+      600_000,
+    ),
   };
 }

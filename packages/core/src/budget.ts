@@ -175,13 +175,15 @@ export function checkConfirmations(
  * The single definition of "raising" a cap (HANDOFF §5.3). A new cap is compared with what limited the order BEFORE it:
  * the previous order cap, else the profile budget, else nothing (no limit). Anything above that is a raise (audited);
  * equal is a no-op; anything else (including the first cap on an uncapped order) is a silent lowering.
+ * `next_cap_inr` null drops the order cap: what limits the order then is the profile budget, or nothing.
  */
 export function classifyCapChange(
   previous_cap_inr: number | null,
   profile_budget_inr: number | null,
-  next_cap_inr: number,
+  next_cap_inr: number | null,
 ): 'RAISED' | 'LOWERED' | 'UNCHANGED' {
-  if (previous_cap_inr !== null && next_cap_inr === previous_cap_inr) return 'UNCHANGED';
+  if (next_cap_inr === previous_cap_inr) return 'UNCHANGED';
   const before = previous_cap_inr ?? profile_budget_inr;
-  return before !== null && next_cap_inr > before ? 'RAISED' : 'LOWERED';
+  const after = next_cap_inr ?? profile_budget_inr;
+  return before !== null && (after === null || after > before) ? 'RAISED' : 'LOWERED';
 }
