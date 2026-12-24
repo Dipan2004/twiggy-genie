@@ -30,7 +30,7 @@ import type { z } from 'zod';
 import { McpToolError, type ErrorCode } from '../mcp/errors.js';
 import type * as S from '../mcp/schemas.js';
 import { loadCityCentroid } from './catalog.js';
-import { OPEN_CART, readCart, setOrderCap, type CartRow } from './cart.js';
+import { BLOCK_TEXT, OPEN_CART, readCart, setOrderCap, type CartRow } from './cart.js';
 
 type PreviewIn = z.output<typeof S.previewOrderIn>;
 type PlaceIn = z.output<typeof S.placeOrderIn>;
@@ -80,6 +80,7 @@ interface LineRow {
   r_lat: string;
   r_lng: string;
   is_open: boolean;
+  city: string;
 }
 
 /** `lock`: FOR SHARE, so the row cannot change until this transaction ends (A50). Only placement locks; a preview is advisory. */
@@ -128,7 +129,7 @@ async function evaluateCart(
   const lines = (
     await tx.query<LineRow>(
       `SELECT l.dish_id, l.beneficiary_key, l.qty, d.name, d.price_inr, d.prep_minutes, d.veg_type, d.jain_friendly,
-              d.allergens_present, d.allergens_covered, r.id AS restaurant_id, r.lat AS r_lat, r.lng AS r_lng, r.is_open
+              d.allergens_present, d.allergens_covered, r.id AS restaurant_id, r.lat AS r_lat, r.lng AS r_lng, r.is_open, r.city
          FROM cart_lines l
          JOIN dishes d ON d.id = l.dish_id
          JOIN restaurants r ON r.id = l.restaurant_id
@@ -203,6 +204,7 @@ async function evaluateCart(
         },
         needs_over_budget_ok: budget.needs_over_budget_ok,
         needs_high_value_ok: budget.needs_high_value_ok,
+        city: user.city,
         delivery_address: user.delivery_address,
         delivery_point: eta.eta_basis.delivery_point,
       }),
@@ -227,6 +229,7 @@ const POLICY_ORDER: ErrorCode[] = [
   'ALLERGEN_BLOCKED',
   'ALLERGEN_UNVERIFIABLE',
   'DIET_CONFLICT',
+  'CITY_UNSUPPORTED',
 ];
 /** The cart holds something the CURRENT profile / restaurant state no longer allows. Code = the most severe reason (A17). */
 function blockedCartError(blocked: State['blocked']): McpToolError {
@@ -234,7 +237,7 @@ function blockedCartError(blocked: State['blocked']): McpToolError {
   const code = POLICY_ORDER.find((c) => reasons.includes(c)) ?? 'VALIDATION';
   return new McpToolError(
     code,
-    `${blocked.length} dish${blocked.length === 1 ? '' : 'es'} in the cart can no longer be ordered (${[...new Set(reasons)].join(', ')}).`,
+    `${blocked.length} dish${blocked.length === 1 ? '' : 'es'} in the cart can no longer be ordered: ${[...new Set(reasons)].map((r) => BLOCK_TEXT[r] ?? BLOCK_TEXT.VALIDATION).join('; ')}.`,
     {
       suggestion:
         'Remove them with add_to_cart (mode "remove"), or empty the cart, then call preview_order again.',

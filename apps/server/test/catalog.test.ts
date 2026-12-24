@@ -165,7 +165,10 @@ describe('open_only and closed restaurants (P0-10, spec conflict resolution)', (
     ).rows;
     expect(dishes).toHaveLength(9 * 25);
     for (const d of dishes) {
-      const v = evaluateDish({ diet: 'any', allergens: [], city: null }, d, { is_open: false });
+      const v = evaluateDish({ diet: 'any', allergens: [], city: null }, d, {
+        is_open: false,
+        city: 'Delhi',
+      });
       expect(v.eligible).toBe(false);
       expect(v.primary).toBe('RESTAURANT_CLOSED');
     }
@@ -173,6 +176,7 @@ describe('open_only and closed restaurants (P0-10, spec conflict resolution)', (
     expect(
       evaluateDish({ diet: 'any', allergens: [], city: null }, dishes[0], {
         is_open: 'true' as never,
+        city: 'Delhi',
       }).eligible,
     ).toBe(false);
   });
@@ -461,6 +465,58 @@ describe('P0-38 ETA: one function, independently re-derived', () => {
       [uid],
     );
     expect(await search(uid, { limit: 5 })).toEqual(a);
+  });
+});
+
+describe('city policy (A18)', () => {
+  const cityOf = async (id: string) =>
+    (await h.pool.query('SELECT city FROM restaurants WHERE id = $1', [id])).rows[0].city;
+  it('a user of a city sees only its restaurants, on every page, and is told what is hidden and why', async () => {
+    for (const city of ['Mumbai', 'bengaluru']) {
+      const uid = await user({ city });
+      for (const args of [
+        { limit: 20 },
+        { limit: 20, open_only: false },
+        { spice_min: 3, limit: 20 },
+      ]) {
+        const r = await search(uid, args);
+        expect(r.restaurants.length).toBeGreaterThan(0);
+        for (const x of r.restaurants) expect(x.city.toLowerCase()).toBe(city.toLowerCase());
+      }
+      const r = await search(uid, { limit: 20 });
+      expect(r.hidden_summary).toMatch(/CITY_UNSUPPORTED/);
+      expect(r.hidden_summary).toMatch(/profile/);
+    }
+  });
+  it('include_ineligible shows them, not orderable, with the reason', async () => {
+    const uid = await user({ city: 'Mumbai' });
+    const r = await search(uid, { query: 'Chaat Hub 1', include_ineligible: true });
+    const x = r.restaurants.find((y) => y.restaurant_id === 'R001')!;
+    expect(x).toMatchObject({
+      city: 'Bengaluru',
+      is_open: true,
+      eligible: false,
+      blocked_reasons: ['CITY_UNSUPPORTED'],
+    });
+    expect(
+      x.matching_dishes.every((d) => !d.eligible && d.blocked_reasons.includes('CITY_UNSUPPORTED')),
+    ).toBe(true);
+    const local = r.restaurants.filter((y) => y.city === 'Mumbai');
+    expect(local.every((y) => !y.blocked_reasons.includes('CITY_UNSUPPORTED'))).toBe(true);
+  });
+  it('get_menu of another city: nothing orderable; an unknown city finds nothing, without an error', async () => {
+    const uid = await user({ city: 'Mumbai' });
+    expect(await cityOf('R001')).toBe('Bengaluru');
+    const m = await menu(uid, 'R001');
+    expect(m.restaurant).toMatchObject({ eligible: false, blocked_reasons: ['CITY_UNSUPPORTED'] });
+    expect(m.dishes).toEqual([]);
+    expect((await menu(uid, 'R001', true)).dishes.every((d) => !d.eligible)).toBe(true);
+    const lost = await user({ city: 'Atlantis' });
+    expect(await search(lost, { limit: 20 })).toMatchObject({
+      restaurants: [],
+      total_matching_restaurants: 0,
+    });
+    expect((await search(lost, { open_only: false })).restaurants).toEqual([]);
   });
 });
 

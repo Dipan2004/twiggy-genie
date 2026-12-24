@@ -33,6 +33,7 @@ const state = (): PreviewState => ({
   },
   needs_over_budget_ok: false,
   needs_high_value_ok: false,
+  city: 'Bengaluru',
   delivery_address: '12 MG Road, Bengaluru',
   delivery_point: { lat: 12.9352, lng: 77.6245, source: 'profile' },
 });
@@ -119,9 +120,9 @@ describe('previewFingerprint: determinism and canonicalisation', () => {
   });
   it('golden vector pins the format (a change here invalidates every stored preview: bump FINGERPRINT_VERSION on purpose)', () => {
     expect(previewFingerprint(state())).toBe(
-      '0f5f73849818494f06061fd93bfa6e1e080a3230a4ab5d6088573df9e0fbc21e',
+      'ba467cdc0cf2f0ad0a0c27bb7c6b11d55428f67c29e568ceb79daea5fe7ba9b4',
     );
-    expect(fingerprintInput(state()).v).toBe(1);
+    expect(fingerprintInput(state()).v).toBe(2); // 2: the profile city was added
   });
 });
 
@@ -129,6 +130,7 @@ describe('sensitivity: changing ANY single field changes the fingerprint', () =>
   // Leaf paths written out by hand: if the implementation forgets a field, the sensitivity loop below
   // fails; if a field is added to the state, this list must grow (and the test says so).
   const EXPECTED_LEAVES = [
+    'city',
     'restaurant.id',
     'restaurant.is_open',
     'lines[0].dish_id',
@@ -196,7 +198,7 @@ describe('sensitivity: changing ANY single field changes the fingerprint', () =>
     set(s, path, mutate(get(s, path)));
     expect(previewFingerprint(s)).not.toBe(previewFingerprint(state()));
   });
-  it.each(['caps.profile_budget_inr', 'caps.order_cap_inr', 'caps.effective_cap_inr'])(
+  it.each(['city', 'caps.profile_budget_inr', 'caps.order_cap_inr', 'caps.effective_cap_inr'])(
     '%s: null <-> value is a change',
     (path) => {
       const s = state();
@@ -293,6 +295,7 @@ describe('no accidental inclusion or omission', () => {
         (s) => ((s as unknown as Record<string, unknown>).needs_high_value_ok = 1),
       ],
       ['numeric dish_id', (s) => ((s.lines[0] as any).dish_id = 1)],
+      ['undefined city', (s) => ((s as unknown as Record<string, unknown>).city = undefined)],
       ['numeric address', (s) => ((s as unknown as Record<string, unknown>).delivery_address = 12)],
       ['Infinity in eta_basis', (s) => (s.eta_basis.distance_km = Infinity)],
     ];

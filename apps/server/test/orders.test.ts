@@ -88,8 +88,8 @@ async function dish(where: string, nth = 0): Promise<string> {
   if (!r.rows[0]) throw new Error(`no dish for ${where}`);
   return r.rows[0].id as string;
 }
-const OPEN = 'r.is_open';
-const fryOpen = () => dish(`d.name = 'Fish Fry' AND r.is_open`);
+const OPEN = `r.is_open AND r.city = 'Bengaluru'`; // the default test user's city
+const fryOpen = () => dish(`d.name LIKE 'Fish Fry%' AND r.is_open AND r.city = 'Delhi'`); // Bengaluru has no open one;
 const add = (u: U, dish_id: string, extra: Record<string, unknown> = {}) =>
   addToCart(h.pool, u.id, addToCartIn.parse({ dish_id, ...extra }));
 const pv = (u: U, args: Record<string, unknown> = {}) =>
@@ -231,16 +231,19 @@ describe('delivery point and ETA (decision 2)', () => {
   it('every supported dataset city falls back to its centroid; an independent oracle matches the ETA', async () => {
     const list = await cities();
     expect(list.length).toBeGreaterThanOrEqual(1);
-    const d = await dish(OPEN);
-    const row = (
-      await h.pool.query(
-        'SELECT d.prep_minutes, r.lat, r.lng FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE d.id = $1',
-        [d],
-      )
-    ).rows[0];
+    const open = async (city: string) => dish(`r.is_open AND lower(r.city) = lower('${city}')`); // a local dish: the city rule refuses the others
+    const row = async (d: string) =>
+      (
+        await h.pool.query(
+          'SELECT d.prep_minutes, r.lat, r.lng FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE d.id = $1',
+          [d],
+        )
+      ).rows[0];
     for (const city of [...list, list[0]!.toUpperCase()]) {
       const u = await user({ city });
+      const d = await open(city);
       await add(u, d);
+      const r = await row(d);
       const p = await pv(u);
       const pts = (
         await h.pool.query('SELECT lat, lng FROM restaurants WHERE lower(city) = lower($1)', [city])
@@ -251,8 +254,8 @@ describe('delivery point and ETA (decision 2)', () => {
       ];
       const e = h.config.eta;
       const want = Math.ceil(
-        row.prep_minutes +
-          ((hav([Number(row.lat), Number(row.lng)], c) * e.road_factor) / e.speed_kmh) * 60 +
+        r.prep_minutes +
+          ((hav([Number(r.lat), Number(r.lng)], c) * e.road_factor) / e.speed_kmh) * 60 +
           e.buffer_min,
       );
       expect(p.eta_minutes, city).toBe(want);
@@ -266,19 +269,17 @@ describe('delivery point and ETA (decision 2)', () => {
       delivery_point: { lat: 12.9716, lng: 77.5946, source: 'profile' },
     });
   });
-  it('an unknown city or no city, without a saved location, is VALIDATION: never an invented location; nothing is written', async () => {
-    const d = await dish(OPEN);
-    for (const city of ['Atlantis', null]) {
-      const u = await user({ city });
-      await add(u, d);
-      const e = await fail(pv(u));
-      expect(e.code, String(city)).toBe('VALIDATION');
-      expect(e.message).toMatch(/delivery time cannot be computed/);
-      expect(await nPreviews(u)).toBe(0);
-      expect((await viewCart(h.pool, u.id)).cart.items).toHaveLength(1);
-    }
-    const saved = await user({ city: 'Atlantis', lat: 12.9, lng: 77.6 });
-    await add(saved, d);
+  it('no city and no saved location: the add works, the preview is VALIDATION (never an invented location); nothing is written', async () => {
+    const u = await user({ city: null });
+    await add(u, await dish(OPEN));
+    const e = await fail(pv(u));
+    expect(e.code).toBe('VALIDATION');
+    expect(e.message).toMatch(/delivery time cannot be computed/);
+    expect(await nPreviews(u)).toBe(0);
+    expect((await viewCart(h.pool, u.id)).cart.items).toHaveLength(1);
+    // with a saved location and no city, ordering works as before
+    const saved = await user({ city: null, lat: 12.9, lng: 77.6 });
+    await add(saved, await dish(OPEN));
     expect((await pv(saved)).eta_basis).toMatchObject({ delivery_point: { source: 'profile' } });
   });
   it('an eval user with a NULL delivery_address previews and places; the order snapshot keeps the NULL', async () => {
@@ -300,7 +301,7 @@ describe('delivery point and ETA (decision 2)', () => {
 
 describe('revalidation at preview (P0-17)', () => {
   it('profile allergens changed after the add: blocked at preview with the allergen code, no preview', async () => {
-    const u = await user();
+    const u = await user({ city: 'Delhi' });
     await add(u, await fryOpen());
     await h.pool.query(`UPDATE users SET allergens = '{fish}' WHERE id = $1`, [u.id]);
     const e = await fail(pv(u));
@@ -326,6 +327,59 @@ describe('revalidation at preview (P0-17)', () => {
       [d],
     );
     expect((await fail(pv(u))).code).toBe('RESTAURANT_CLOSED');
+  });
+});
+
+describe('city policy (A18): add, view, preview and place all use the one rule', () => {
+  const far = () => dish(`r.is_open AND r.city = 'Mumbai'`);
+  const move = (u: U, city: string | null) =>
+    h.pool.query('UPDATE users SET city = $2 WHERE id = $1', [u.id, city]);
+
+  it('a dish of another city is refused at the add, says why and how to change it, and leaves no line', async () => {
+    const u = await user();
+    const e = await fail(add(u, await far()));
+    expect(e.code).toBe('CITY_UNSUPPORTED');
+    expect(e.suggestion).toMatch(/profile/i);
+    expect(e.details).toMatchObject({ reasons: ['CITY_UNSUPPORTED'] });
+    expect((await viewCart(h.pool, u.id)).cart.items).toEqual([]);
+    const unknown = await user({ city: 'Atlantis', lat: 12.9, lng: 77.6 }); // a saved location does not lift the rule
+    expect((await fail(add(unknown, await dish(OPEN)))).code).toBe('CITY_UNSUPPORTED');
+    const lower = await user();
+    await move(lower, 'bengaluru');
+    await add(lower, await dish(OPEN));
+    expect((await pv(lower)).total_inr).toBeGreaterThan(0);
+  });
+  it('allergen, diet and closed reasons come first', async () => {
+    const u = await user({ diet: 'veg' });
+    expect(
+      (await fail(add(u, await dish(`r.is_open AND r.city = 'Mumbai' AND d.veg_type = 'nonveg'`))))
+        .code,
+    ).toBe('DIET_CONFLICT');
+    expect((await fail(add(u, await dish(`NOT r.is_open AND r.city <> 'Bengaluru'`)))).code).toBe(
+      'RESTAURANT_CLOSED',
+    );
+  });
+  it('the city changed after the add: the cart line is shown ineligible and the preview is refused', async () => {
+    const { u } = await ready(200);
+    await move(u, 'Mumbai');
+    expect((await viewCart(h.pool, u.id)).cart.items[0]).toMatchObject({
+      eligible: false,
+      blocked_reasons: ['CITY_UNSUPPORTED'],
+    });
+    expect((await fail(pv(u))).code).toBe('CITY_UNSUPPORTED');
+    expect(await nPreviews(u)).toBe(0);
+  });
+  it('the city changed after the preview: CART_STALE and the preview is gone, even when a saved location keeps the ETA the same', async () => {
+    for (const to of ['Mumbai', 'Atlantis', null]) {
+      const { u } = await ready(200, { lat: 12.9, lng: 77.6 });
+      const p = await pv(u);
+      await move(u, to);
+      expect((await fail(pl(u, p.confirmation_id))).code, String(to)).toBe('CART_STALE');
+      expect(await statusOf(p.confirmation_id)).toBe('SUPERSEDED');
+      expect(await nOrders(u)).toBe(0);
+      await move(u, 'Bengaluru'); // moving back does not revive it
+      expect((await fail(pl(u, p.confirmation_id))).code).toBe('PREVIEW_SUPERSEDED');
+    }
   });
 });
 
@@ -598,7 +652,8 @@ describe('a preview that no longer matches reality is CART_STALE and retired (P0
       ).rows[0].status,
     ).toBe('OPEN');
     expect(v0).toBeGreaterThan(0);
-    // a fresh preview of the new reality works (a closed restaurant is reopened first)
+    // a fresh preview of the new reality works (a closed restaurant is reopened, a moved diner moves back: A18)
+    await h.pool.query(`UPDATE users SET city = 'Bengaluru' WHERE id = $1`, [u.id]);
     await h.pool.query('UPDATE restaurants SET is_open = NOT (id = ANY($1))', [CLOSED]);
     expect((await pl(u, (await pv(u)).confirmation_id)).idempotent_replay, label).toBe(false);
   }
@@ -677,7 +732,7 @@ describe('a preview that no longer matches reality is CART_STALE and retired (P0
         'DIET_CONFLICT',
       ],
     ] as const) {
-      const u = await user();
+      const u = await user({ city: 'Delhi' });
       const f = await fryOpen();
       await add(u, f);
       const p = await pv(u);
@@ -996,7 +1051,7 @@ describe('A50: nothing can commit between place_order revalidation and the order
     {
       name: 'user allergens (adds fish while a Fish Fry order is being written)',
       setup: async () => {
-        const u = await user();
+        const u = await user({ city: 'Delhi' });
         const d = await fryOpen();
         await add(u, d);
         return { u, d };

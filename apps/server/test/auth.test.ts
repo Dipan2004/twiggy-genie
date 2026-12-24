@@ -800,6 +800,7 @@ describe('cross-user isolation', () => {
 
 describe('profile changes vs the preview fingerprint (compatibility with the cart/order design)', () => {
   const state = (p: {
+    city?: string | null;
     delivery_address: string | null;
     budget_inr: number | null;
   }): PreviewState => ({
@@ -816,6 +817,7 @@ describe('profile changes vs the preview fingerprint (compatibility with the car
     },
     needs_over_budget_ok: false,
     needs_high_value_ok: false,
+    city: p.city ?? null,
     delivery_address: p.delivery_address,
     delivery_point: { lat: 12.9, lng: 77.6, source: 'profile' },
   });
@@ -836,6 +838,8 @@ describe('profile changes vs the preview fingerprint (compatibility with the car
     expect(afterBudget).not.toBe(afterAddr);
     await put({ diet: 'jain', allergens: ['peanut'] });
     expect(await fp()).toBe(afterBudget);
+    await put({ city: 'Mumbai' });
+    expect(await fp()).not.toBe(afterBudget);
   });
   it('an evaluation user with a NULL address fingerprints cleanly', async () => {
     const t = (await call(h, 'POST', '/api/eval/token', { body: { diet: 'veg', budget: 400 } }))

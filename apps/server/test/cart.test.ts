@@ -74,7 +74,7 @@ async function dish(where: string, nth = 0): Promise<string> {
 }
 const restaurantOf = async (d: string) =>
   (await h.pool.query('SELECT restaurant_id FROM dishes WHERE id = $1', [d])).rows[0].restaurant_id;
-const OPEN = 'r.is_open';
+const OPEN = `r.is_open AND r.city = 'Bengaluru'`; // the default test user's city
 const VEG = `${OPEN} AND d.veg_type = 'veg' AND NOT ('peanut' = ANY(d.allergens_present))`;
 
 describe('basics and modes', () => {

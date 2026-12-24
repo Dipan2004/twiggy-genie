@@ -25,10 +25,10 @@ const policyDish = (d: (typeof rawDishes)[number]): PolicyDish => {
 const profile = (diet: UserProfile['diet'], allergens: string[] = []): UserProfile => ({
   diet,
   allergens,
-  city: 'Bengaluru',
+  city: null, // the city rule has its own section below; everything else is judged over the whole dataset
 });
 const decide = (p: UserProfile, d: (typeof rawDishes)[number]) =>
-  evaluateDish(p, policyDish(d), { is_open: restOf.get(d.restaurant_id)!.is_open });
+  evaluateDish(p, policyDish(d), restOf.get(d.restaurant_id)!);
 const isFishFry = (d: { name: string }) => d.name.startsWith('Fish Fry');
 const openDishes = rawDishes.filter((d) => restOf.get(d.restaurant_id)!.is_open);
 
@@ -79,13 +79,15 @@ describe('closed restaurants', () => {
   it('open-ness is the dataset flag only: anything but literal true is closed (fail closed)', () => {
     const d = policyDish(rawDishes[0]!);
     for (const bad of [false, undefined, null, 'true', 1, 'yes'])
-      expect(evaluateDish(profile('any'), d, { is_open: bad as never }).primary).toBe(
-        'RESTAURANT_CLOSED',
-      );
-    expect(evaluateDish(profile('any'), d, { is_open: true }).eligible).toBe(true);
+      expect(
+        evaluateDish(profile('any'), d, { is_open: bad as never, city: 'Bengaluru' }).primary,
+      ).toBe('RESTAURANT_CLOSED');
+    expect(evaluateDish(profile('any'), d, { is_open: true, city: 'Bengaluru' }).eligible).toBe(
+      true,
+    );
     // no wall-clock input exists: the same inputs always give the same answer
-    expect(evaluateDish(profile('any'), d, { is_open: true })).toEqual(
-      evaluateDish(profile('any'), d, { is_open: true }),
+    expect(evaluateDish(profile('any'), d, { is_open: true, city: 'Bengaluru' })).toEqual(
+      evaluateDish(profile('any'), d, { is_open: true, city: 'Bengaluru' }),
     );
   });
 });
@@ -127,7 +129,9 @@ describe('diets (open restaurants only)', () => {
   });
   it('a corrupt jain_friendly non-veg dish is still refused for jain', () => {
     const d = { ...policyDish(openDishes[0]!), veg_type: 'nonveg' as const, jain_friendly: true };
-    expect(evaluateDish(profile('jain'), d, { is_open: true }).eligible).toBe(false);
+    expect(evaluateDish(profile('jain'), d, { is_open: true, city: 'Bengaluru' }).eligible).toBe(
+      false,
+    );
   });
 });
 
@@ -157,8 +161,10 @@ describe('allergens: PRESENT, UNKNOWN, Fish Fry, sesame, multi-allergen', () => 
     for (const d of peanut) {
       expect(decide(profile('any', ['peanut']), d).eligible).toBe(false);
       expect(
-        evaluateDish(normalizeOk({ allergens: ['groundnut'] }), policyDish(d), { is_open: true })
-          .primary,
+        evaluateDish(normalizeOk({ allergens: ['groundnut'] }), policyDish(d), {
+          is_open: true,
+          city: 'Bengaluru',
+        }).primary,
       ).toBe('ALLERGEN_BLOCKED');
     }
   });
@@ -252,7 +258,7 @@ describe('fail closed on missing or malformed data', () => {
     { diet: 'veg', allergens: 'peanut' },
     { diet: 'veg', allergens: [1] },
   ])('malformed profile %j => blocked VALIDATION', (p) =>
-    expect(evaluateDish(p as never, d, { is_open: true })).toMatchObject({
+    expect(evaluateDish(p as never, d, { is_open: true, city: 'Bengaluru' })).toMatchObject({
       eligible: false,
       primary: 'VALIDATION',
     }),
@@ -263,7 +269,9 @@ describe('fail closed on missing or malformed data', () => {
       { ...d, allergens_covered: undefined },
       { ...d, allergens_present: 'fish' },
     ])
-      expect(evaluateDish(profile('any'), bad as never, { is_open: true })).toMatchObject({
+      expect(
+        evaluateDish(profile('any'), bad as never, { is_open: true, city: 'Bengaluru' }),
+      ).toMatchObject({
         eligible: false,
         primary: 'ALLERGEN_UNVERIFIABLE',
       });
@@ -273,17 +281,24 @@ describe('fail closed on missing or malformed data', () => {
       evaluateDish(
         profile('any', ['dairy']),
         { ...d, allergens_covered: [], allergens_present: [] },
-        { is_open: true },
+        { is_open: true, city: 'Bengaluru' },
       ).primary,
     ).toBe('ALLERGEN_UNVERIFIABLE');
   });
   it('unknown veg_type / missing restaurant / unknown diet are blocked', () => {
     expect(
-      evaluateDish(profile('any'), { ...d, veg_type: 'vegan' as never }, { is_open: true }).primary,
+      evaluateDish(
+        profile('any'),
+        { ...d, veg_type: 'vegan' as never },
+        { is_open: true, city: 'Bengaluru' },
+      ).primary,
     ).toBe('DIET_CONFLICT');
     expect(evaluateDish(profile('any'), d, undefined as never).primary).toBe('RESTAURANT_CLOSED');
     expect(
-      evaluateDish({ ...profile('any'), diet: 'paleo' as never }, d, { is_open: true }).primary,
+      evaluateDish({ ...profile('any'), diet: 'paleo' as never }, d, {
+        is_open: true,
+        city: 'Bengaluru',
+      }).primary,
     ).toBe('VALIDATION');
   });
   it('the decision contract has no override surface: extra arguments/fields change nothing', () => {
@@ -298,7 +313,7 @@ describe('fail closed on missing or malformed data', () => {
       (evaluateDish as (...a: unknown[]) => DishDecision)(
         evil,
         d,
-        { is_open: true },
+        { is_open: true, city: 'Bengaluru' },
         { force: true, bypass: true },
       ).eligible,
     ).toBe(false);
@@ -518,3 +533,58 @@ function normalizeOk(raw: object): UserProfile {
   if (!r.ok) throw new Error('profile rejected');
   return r.profile;
 }
+
+describe('the city rule: a restaurant of another city cannot deliver to the profile city (A18)', () => {
+  const d = policyDish(openDishes[0]!);
+  const at = (city: unknown, rest: unknown = 'Bengaluru', is_open = true, p = profile('any')) =>
+    evaluateDish({ ...p, city } as UserProfile, d, { is_open, city: rest } as never);
+  const codes = (r: DishDecision) => r.blocked.map((b) => b.code);
+
+  it('same city is fine, in any letter case and with stray spaces', () => {
+    for (const c of ['Bengaluru', 'bengaluru', 'BENGALURU', ' Bengaluru '])
+      expect(at(c).eligible, c).toBe(true);
+    expect(at('Bengaluru', ' bengaluru ').eligible).toBe(true);
+  });
+  it('another city, and a city the catalogue does not have, is CITY_UNSUPPORTED', () => {
+    for (const c of ['Mumbai', 'Atlantis', 'Bangalore', 'Bengaluru East'])
+      expect(at(c), c).toMatchObject({ eligible: false, primary: 'CITY_UNSUPPORTED' });
+  });
+  it('no city on the profile: no city rule', () => {
+    expect(at(null).eligible).toBe(true);
+    expect(at(null, 'Mumbai').eligible).toBe(true);
+    expect(at(' ', 'Mumbai').eligible).toBe(true); // blank is no city, as in normalizeProfile
+  });
+  it('fails closed: an unknown restaurant city never matches, a malformed profile city is VALIDATION', () => {
+    for (const r of [null, '', 7]) expect(codes(at('Bengaluru', r))).toEqual(['CITY_UNSUPPORTED']);
+    expect(
+      evaluateDish({ ...profile('any'), city: 'Bengaluru' }, d, { is_open: true } as never).primary,
+    ).toBe('CITY_UNSUPPORTED');
+    for (const c of [7, {}, ['Bengaluru']]) expect(at(c).primary, String(c)).toBe('VALIDATION');
+  });
+  it('is the LAST reason: closed, allergen and diet reasons keep their priority, and all are listed', () => {
+    const nut = rawDishes.find((x) => x.allergens.includes('peanut') && x.veg_type === 'nonveg')!;
+    const r = evaluateDish(
+      { diet: 'veg', allergens: ['peanut', 'sesame'], city: 'Mumbai' },
+      policyDish(nut),
+      {
+        is_open: false,
+        city: 'Delhi',
+      },
+    );
+    expect(codes(r)).toEqual([
+      'RESTAURANT_CLOSED',
+      'ALLERGEN_BLOCKED',
+      'ALLERGEN_UNVERIFIABLE',
+      'DIET_CONFLICT',
+      'CITY_UNSUPPORTED',
+    ]);
+    expect(r.primary).toBe('RESTAURANT_CLOSED');
+  });
+  it('over the whole dataset: for every city, eligible means the restaurant is in it (raw data, not the policy)', () => {
+    for (const city of new Set(rawRests.map((r) => r.city)))
+      for (const x of openDishes)
+        expect(decide({ ...profile('any'), city }, x).eligible, x.id).toBe(
+          restOf.get(x.restaurant_id)!.city === city,
+        );
+  });
+});

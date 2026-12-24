@@ -83,9 +83,10 @@ export async function readCart(db: Pool | Tx, cart: CartRow | null, p: Profile):
     allergens_present: string[];
     allergens_covered: string[];
     is_open: boolean;
+    city: string;
   }>(
     `SELECT l.dish_id, l.beneficiary_key, l.qty, d.name, d.price_inr, d.veg_type, d.jain_friendly,
-            d.allergens_present, d.allergens_covered, r.is_open
+            d.allergens_present, d.allergens_covered, r.is_open, r.city
        FROM cart_lines l
        JOIN dishes d ON d.id = l.dish_id
        JOIN restaurants r ON r.id = l.restaurant_id
@@ -162,11 +163,12 @@ export async function setOrderCap(
   return change;
 }
 
-const BLOCK_TEXT: Record<string, string> = {
+export const BLOCK_TEXT: Record<string, string> = {
   RESTAURANT_CLOSED: 'its restaurant is closed',
   ALLERGEN_BLOCKED: 'it contains an allergen on your profile',
   ALLERGEN_UNVERIFIABLE: 'an allergen on your profile cannot be verified for it',
   DIET_CONFLICT: 'it does not match your diet',
+  CITY_UNSUPPORTED: 'its restaurant does not deliver to the city on your profile',
   VALIDATION: 'your profile is incomplete',
 };
 function blockedError(dishId: string, d: DishDecision): McpToolError {
@@ -177,7 +179,9 @@ function blockedError(dishId: string, d: DishDecision): McpToolError {
     `${dishId} cannot be added: ${BLOCK_TEXT[d.primary ?? 'VALIDATION']}.`,
     {
       suggestion:
-        'Pick a different dish; call get_menu or search_restaurants to see what you can order.',
+        code === 'CITY_UNSUPPORTED'
+          ? 'Use search_restaurants to find restaurants in the profile city. Only the user can change the city, in their profile.'
+          : 'Pick a different dish; call get_menu or search_restaurants to see what you can order.',
       details: {
         dish_id: dishId,
         reasons: d.blocked.map((b) => b.code),
@@ -237,8 +241,9 @@ export async function addToCart(
           allergens_present: string[];
           allergens_covered: string[];
           is_open: boolean;
+          city: string;
         }>(
-          `SELECT d.id, d.restaurant_id, d.veg_type, d.jain_friendly, d.allergens_present, d.allergens_covered, r.is_open
+          `SELECT d.id, d.restaurant_id, d.veg_type, d.jain_friendly, d.allergens_present, d.allergens_covered, r.is_open, r.city
              FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE d.id = $1`,
           [input.dish_id],
         )

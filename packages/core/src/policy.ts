@@ -20,6 +20,7 @@ export type BlockCode =
   | 'ALLERGEN_BLOCKED'
   | 'ALLERGEN_UNVERIFIABLE'
   | 'DIET_CONFLICT'
+  | 'CITY_UNSUPPORTED'
   | 'VALIDATION';
 
 export interface BlockReason {
@@ -32,9 +33,9 @@ export interface BlockReason {
 
 export interface DishDecision {
   eligible: boolean;
-  /** Stable order: RESTAURANT_CLOSED, ALLERGEN_BLOCKED, ALLERGEN_UNVERIFIABLE, DIET_CONFLICT. */
+  /** Stable order: RESTAURANT_CLOSED, ALLERGEN_BLOCKED, ALLERGEN_UNVERIFIABLE, DIET_CONFLICT, CITY_UNSUPPORTED. */
   blocked: BlockReason[];
-  /** First reason in priority order (closed > allergen present > allergen unknown > diet); null when eligible. */
+  /** First reason in priority order (closed > allergen present > allergen unknown > diet > city); null when eligible. */
   primary: BlockCode | null;
 }
 
@@ -54,6 +55,8 @@ export interface PolicyDish {
 export interface PolicyRestaurant {
   /** The dataset flag is the sole open/closed gate (no wall-clock override). */
   is_open: boolean;
+  /** The dataset city. A restaurant delivers only inside it (A18). */
+  city: string;
 }
 
 export interface ProfileIssue {
@@ -145,9 +148,14 @@ export function normalizeProfile(
 const isStrArray = (v: unknown): v is readonly string[] =>
   Array.isArray(v) && v.every((x) => typeof x === 'string');
 
+/** Cities compare without case or surrounding spaces, and only as strings: nothing else ever matches. */
+const cityKey = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() !== '' ? v.trim().toLowerCase() : null;
+
 /**
  * THE eligibility decision for one dish and one profile. Eligible iff the restaurant is open
- * (is_open === true), the diet allows the dish, and EVERY profile allergen is ABSENT.
+ * (is_open === true), the diet allows the dish, EVERY profile allergen is ABSENT, and the restaurant is in the
+ * profile's city. A profile without a city has no city rule (it cannot be previewed without a saved location anyway).
  * Every malformed input blocks (fail closed).
  */
 export function evaluateDish(
@@ -160,7 +168,8 @@ export function evaluateDish(
     profile !== null &&
     typeof profile === 'object' &&
     DIETS.includes(profile.diet) &&
-    isStrArray(profile.allergens);
+    isStrArray(profile.allergens) &&
+    (profile.city === null || typeof profile.city === 'string');
   if (!profileOk) {
     blocked.push({ code: 'VALIDATION', detail: 'profile is missing or malformed' });
     return { eligible: false, blocked, primary: 'VALIDATION' };
@@ -201,11 +210,19 @@ export function evaluateDish(
     });
   }
 
+  const home = cityKey(profile.city);
+  if (home !== null && cityKey(restaurant?.city) !== home)
+    blocked.push({
+      code: 'CITY_UNSUPPORTED',
+      detail: 'restaurant does not deliver to the profile city',
+    });
+
   const order: BlockCode[] = [
     'RESTAURANT_CLOSED',
     'ALLERGEN_BLOCKED',
     'ALLERGEN_UNVERIFIABLE',
     'DIET_CONFLICT',
+    'CITY_UNSUPPORTED',
   ];
   blocked.sort((a, b) => order.indexOf(a.code) - order.indexOf(b.code));
   return { eligible: blocked.length === 0, blocked, primary: blocked[0]?.code ?? null };

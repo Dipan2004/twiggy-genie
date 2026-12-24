@@ -14,6 +14,7 @@ import {
   normalizeDiet,
   sanitizeText,
   summarizeBlocked,
+  type BlockCode,
   type DishDecision,
   type EtaConfig,
   type GeoPoint,
@@ -194,8 +195,17 @@ const decide = (c: Caller, d: DishRow, r: RestaurantRow): DishDecision =>
       allergens_present: d.allergens_present,
       allergens_covered: d.allergens_covered,
     },
-    { is_open: r.is_open },
+    { is_open: r.is_open, city: r.city },
   );
+
+const outOfCity = (d: DishDecision) => d.blocked.some((b) => b.code === 'CITY_UNSUPPORTED');
+/** Why a restaurant as a whole cannot be ordered from: closed, or else the first reason of each of its dishes. */
+const restaurantReasons = (r: RestaurantRow, ok: number, bad: DishDecision[]): BlockCode[] =>
+  !r.is_open
+    ? ['RESTAURANT_CLOSED', ...(bad.some(outOfCity) ? (['CITY_UNSUPPORTED'] as const) : [])]
+    : ok > 0
+      ? []
+      : [...new Set(bad.map((d) => d.primary!))];
 
 const byRatingThenPrice = (a: DishOut, b: DishOut) =>
   b.rating - a.rating || a.price_inr - b.price_inr || a.dish_id.localeCompare(b.dish_id);
@@ -206,7 +216,7 @@ function hiddenSummary(decisions: DishDecision[]): { count: number; text: string
   const parts = Object.entries(byCode).map(([code, n]) => `${n} ${code}`);
   return {
     count: hidden,
-    text: `${hidden} dish${hidden === 1 ? '' : 'es'} hidden because they are not orderable for this user (${parts.join(', ')}). Pass include_ineligible=true to see them; they still cannot be added to a cart.`,
+    text: `${hidden} dish${hidden === 1 ? '' : 'es'} hidden because they are not orderable for this user (${parts.join(', ')}). Pass include_ineligible=true to see them; they still cannot be added to a cart.${byCode.CITY_UNSUPPORTED ? ' CITY_UNSUPPORTED: the restaurant does not deliver to the city on the profile.' : ''}`,
   };
 }
 
@@ -291,7 +301,11 @@ export async function searchRestaurants(
     if (!input.include_ineligible) for (const x of bad) hiddenDecisions.push(x.decision);
 
     // A closed restaurant is listed only when the caller asked to see closed ones (open_only=false); it is never eligible.
-    const listed = ok.length > 0 || input.include_ineligible || !r.is_open;
+    // One of another city is listed only with include_ineligible.
+    const listed =
+      ok.length > 0 ||
+      input.include_ineligible ||
+      (!r.is_open && !bad.some((x) => outOfCity(x.decision)));
     if (!listed) continue;
 
     const shown = (input.include_ineligible ? scored : ok)
@@ -299,11 +313,11 @@ export async function searchRestaurants(
       .sort(byRatingThenPrice)
       .slice(0, MAX_DISHES_PER_RESTAURANT);
     const eligible = r.is_open && ok.length > 0;
-    const blocked = !r.is_open
-      ? ['RESTAURANT_CLOSED']
-      : eligible
-        ? []
-        : [...new Set(bad.map((x) => x.decision.primary!))];
+    const blocked = restaurantReasons(
+      r,
+      ok.length,
+      bad.map((x) => x.decision),
+    );
     const fastest = shown
       .filter((x) => x.eta_minutes !== null)
       .sort((a, b) => a.eta_minutes! - b.eta_minutes!)[0];
@@ -406,11 +420,11 @@ export async function getMenu(
     description: cleaner.clean(r.description, 'restaurant', r.id, 'description'),
     is_open: r.is_open,
     eligible,
-    blocked_reasons: !r.is_open
-      ? ['RESTAURANT_CLOSED']
-      : eligible
-        ? []
-        : [...new Set(bad.map((x) => x.decision.primary!))],
+    blocked_reasons: restaurantReasons(
+      r,
+      ok.length,
+      bad.map((x) => x.decision),
+    ),
     eta_minutes: fastest?.eta_minutes ?? null,
     eta_basis: fastest?.eta_basis ?? null,
   };

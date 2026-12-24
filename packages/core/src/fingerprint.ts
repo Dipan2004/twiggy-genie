@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import type { EtaBasis } from './eta.js';
 
-export const FINGERPRINT_VERSION = 1;
+export const FINGERPRINT_VERSION = 2; // 2: the profile city
 
 export interface FingerprintLine {
   dish_id: string;
@@ -29,6 +29,8 @@ export interface PreviewState {
   };
   needs_over_budget_ok: boolean;
   needs_high_value_ok: boolean;
+  /** users.city. Explicit because a saved location keeps the ETA basis the same when the city changes (A18). */
+  city: string | null;
   /** users.delivery_address text (NULL for eval users). Display text, never geocoded, but order-relevant. */
   delivery_address: string | null;
   delivery_point: { lat: number; lng: number; source: string };
@@ -119,6 +121,7 @@ export function fingerprintInput(s: PreviewState): Record<string, unknown> {
     },
     needs_over_budget_ok: bool(s.needs_over_budget_ok, 'needs_over_budget_ok'),
     needs_high_value_ok: bool(s.needs_high_value_ok, 'needs_high_value_ok'),
+    city: s.city === null ? null : str(s.city, 'city'),
     delivery_address:
       s.delivery_address === null ? null : str(s.delivery_address, 'delivery_address'),
     delivery_point: {

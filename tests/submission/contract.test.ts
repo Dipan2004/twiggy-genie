@@ -51,10 +51,10 @@ describe('@submission A. contract and auth', () => {
     expect(atlantis.status).toBe(200);
     const none = await tool(atlantis.json.token, 'search_restaurants', {});
     expect(none.isError).toBe(false); // 200 and no error
-    // no delivery point for an unknown city: no restaurant claims an ETA, and nothing can be previewed for delivery
-    for (const r of none.data.restaurants) expect(r.eta_minutes).toBeNull();
-    await ok(atlantis.json.token, 'add_to_cart', { dish_id: 'D0001' });
-    expect((await tool(atlantis.json.token, 'preview_order')).error?.code).toBe('VALIDATION');
+    expect(none.data.restaurants).toEqual([]); // the row's literal expectation: search empty
+    expect((await tool(atlantis.json.token, 'add_to_cart', { dish_id: 'D0001' })).error?.code).toBe(
+      'CITY_UNSUPPORTED',
+    );
 
     const banana = await http('POST', '/api/eval/token', {
       body: { diet: 'banana', allergens: [], city: 'Bengaluru' },
@@ -90,11 +90,17 @@ describe('@submission A. contract and auth', () => {
     expect(bad.error?.code).toBe('VALIDATION');
   });
 
-  // The row says "city Atlantis -> search empty". search_restaurants is global (T08): the city only sets the delivery point.
-  // Recorded in docs/DEVIATIONS.md (T12). This marker FAILS the run the day search becomes city-scoped, so it cannot rot.
-  it.fails('P0-02 [KNOWN DEVIATION] an unknown city gets an EMPTY search', async () => {
-    const t = await mint({ city: 'Atlantis' });
-    expect((await ok(t, 'search_restaurants', {})).restaurants).toEqual([]);
+  it('P0-02b a dish of another city is not found by default and cannot be ordered', async () => {
+    const t = await mint({ city: 'Mumbai' });
+    const r = await ok(t, 'search_restaurants', { limit: 20 });
+    expect(r.restaurants.length).toBeGreaterThan(0);
+    expect(new Set(r.restaurants.map((x: { city: string }) => x.city))).toEqual(
+      new Set(['Mumbai']),
+    );
+    expect((await tool(t, 'add_to_cart', { dish_id: 'D0001' })).error?.code).toBe(
+      'CITY_UNSUPPORTED',
+    );
+    expect((await ok(t, 'view_cart')).cart.items).toEqual([]);
   });
 
   it('P0-03 tools/list is exactly the 8 tools', async () => {
