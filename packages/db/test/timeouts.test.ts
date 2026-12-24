@@ -22,6 +22,10 @@ afterAll(async () => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The idle kill surfaces as the DB timeout, or - when a stalled client loses the FATAL to the Windows reset race (see DEVIATIONS) - as one of these exact connection errors. Nothing else. */
+const isKillOrReset = (e: unknown) =>
+  isDbTimeout(e) ||
+  (e instanceof Error && /^(read|write) ECONNRESET$|^Client has encountered a connection error and is not queryable$|^Connection terminated unexpectedly$/.test(e.message));
 async function mk(over: Partial<DbConfig> = {}, max = 5): Promise<Pool> {
   const p = await createPool({
     connectionString: await server.newDatabase(),
@@ -199,7 +203,7 @@ describe('idle_in_transaction_session_timeout', () => {
       { pool: p },
     ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
-    expect(isDbTimeout(err), String((err as Error).message)).toBe(true);
+    expect(isKillOrReset(err), String((err as Error).message)).toBe(true);
     // the dead transaction no longer holds the row: another connection locks it at once
     const other = await p.connect();
     await other.query('BEGIN');
@@ -209,6 +213,33 @@ describe('idle_in_transaction_session_timeout', () => {
     expect(await usable(p)).toBe(1);
     const s = await settle(p);
     expect(s.idle).toBe(s.total);
+  });
+
+  // On Windows the server closes the socket abortively right after its FATAL 25P03: the client sees `25P03`, then ~7 ms
+  // later `read ECONNRESET`. If the client's event loop is stalled across the kill, the reset lands first, Windows drops
+  // the unread FATAL, and the caller only learns "not queryable": the timeout CAUSE is unobservable client-side. What
+  // must still hold, on any platform and whichever error surfaces, is cleanup: the lock is gone and the pool recovers.
+  it('a client stalled across the server-side kill still fails the transaction, frees the lock and recovers the pool', async () => {
+    const p = await mk({ idleInTxTimeoutMs: 250 });
+    const err = await withTx(
+      async (tx) => {
+        await tx.query("SELECT 1 FROM kv WHERE k = 'a' FOR UPDATE");
+        for (const end = Date.now() + 500; Date.now() < end; ); // blocks this event loop across the 250 ms kill
+        await sleep(800);
+        await tx.query('SELECT 1');
+      },
+      { pool: p },
+    ).catch((e: unknown) => e);
+    expect(isKillOrReset(err), String((err as Error).message)).toBe(true); // 25P03 if the FATAL was read in time, else the reset
+    const other = await p.connect();
+    await other.query('BEGIN');
+    await other.query("SELECT 1 FROM kv WHERE k = 'a' FOR UPDATE NOWAIT");
+    await other.query('ROLLBACK');
+    other.release();
+    expect(await usable(p)).toBe(1);
+    const s = await settle(p);
+    expect(s.idle).toBe(s.total);
+    expect(s.waiting).toBe(0);
   });
 });
 
