@@ -24,6 +24,7 @@
     "format:check": "prettier --check .",
     "build": "pnpm -r build",
     "test:serial": "vitest run --maxWorkers=1",
+    "smoke:server": "pnpm --filter \"@twiggy/server...\" build && node apps/server/test/smokeServer.ts",
     "p0:status": "node scripts/p0-status.mjs",
     "bench:provider": "pnpm --filter \"@twiggy/evals...\" build && node --env-file-if-exists=.env packages/evals/dist/bench.js"
   },

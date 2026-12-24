@@ -40,6 +40,26 @@ const notFound = () =>
       'Use the order_id that place_order returned, or call track_order without order_id for your latest order.',
   });
 
+interface OrderClock {
+  eta_minutes: number;
+  prep_minutes: number;
+  placed_ms: number;
+  cancelled_ms: number | null;
+  now_ms: number;
+}
+const CLOCK_COLUMNS = `o.eta_minutes, (o.eta_basis->>'prep_minutes')::int AS prep_minutes,
+              (extract(epoch from o.placed_at) * 1000)::float8 AS placed_ms,
+              (extract(epoch from o.cancelled_at) * 1000)::float8 AS cancelled_ms,
+              (extract(epoch from clock_timestamp()) * 1000)::float8 AS now_ms`;
+const statusInput = (o: OrderClock, simSpeedup: number): OrderStatusInput => ({
+  placed_at_ms: o.placed_ms,
+  now_ms: Math.max(o.now_ms, o.placed_ms),
+  eta_minutes: o.eta_minutes,
+  prep_minutes: o.prep_minutes,
+  cancelled_at_ms: o.cancelled_ms,
+  sim_speedup: simSpeedup,
+});
+
 interface Snapshot {
   eta_minutes: number;
   status_input: OrderStatusInput;
@@ -48,32 +68,9 @@ interface Snapshot {
 /** The order row and the database clock, read AFTER the row lock is held. */
 async function snapshot(tx: Tx, orderId: string, simSpeedup: number): Promise<Snapshot> {
   const o = (
-    await tx.query<{
-      eta_minutes: number;
-      prep_minutes: number;
-      placed_ms: number;
-      cancelled_ms: number | null;
-      now_ms: number;
-    }>(
-      `SELECT eta_minutes, (eta_basis->>'prep_minutes')::int AS prep_minutes,
-              (extract(epoch from placed_at) * 1000)::float8 AS placed_ms,
-              (extract(epoch from cancelled_at) * 1000)::float8 AS cancelled_ms,
-              (extract(epoch from clock_timestamp()) * 1000)::float8 AS now_ms
-         FROM orders WHERE id = $1`,
-      [orderId],
-    )
+    await tx.query<OrderClock>(`SELECT ${CLOCK_COLUMNS} FROM orders o WHERE o.id = $1`, [orderId])
   ).rows[0]!;
-  return {
-    eta_minutes: o.eta_minutes,
-    status_input: {
-      placed_at_ms: o.placed_ms,
-      now_ms: Math.max(o.now_ms, o.placed_ms),
-      eta_minutes: o.eta_minutes,
-      prep_minutes: o.prep_minutes,
-      cancelled_at_ms: o.cancelled_ms,
-      sim_speedup: simSpeedup,
-    },
-  };
+  return { eta_minutes: o.eta_minutes, status_input: statusInput(o, simSpeedup) };
 }
 
 /** Lock the caller's order. Unknown and foreign are the same: no row. */
@@ -140,6 +137,42 @@ export async function trackOrder(
     },
     { pool: deps.pool },
   );
+}
+
+/** A85: the order list shows at most this many, newest first. */
+export const ORDER_LIST_LIMIT = 50;
+export interface OrderSummary {
+  order_id: string;
+  restaurant_name: string;
+  status: OrderStatus;
+  total_inr: number;
+  eta_minutes: number;
+  placed_at: string;
+  items: { name: string; quantity: number; line_total_inr: number }[];
+}
+/** The caller's own orders, newest first. A plain read: no lock, and no events are written (track_order does that). */
+export async function listOrders(deps: LifecycleDeps, userId: string): Promise<OrderSummary[]> {
+  const { rows } = await deps.pool.query<
+    OrderClock & Pick<OrderSummary, 'items' | 'total_inr' | 'restaurant_name'> & { id: string }
+  >(
+    `SELECT o.id, o.total_inr, r.name AS restaurant_name, ${CLOCK_COLUMNS},
+            (SELECT json_agg(json_build_object('name', i.dish_name, 'quantity', i.qty,
+                                               'line_total_inr', i.unit_price_inr * i.qty)
+                             ORDER BY i.dish_id, i.beneficiary_key)
+               FROM order_items i WHERE i.order_id = o.id) AS items
+       FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+      WHERE o.user_id = $1 ORDER BY o.placed_at DESC, o.id LIMIT $2`,
+    [userId, ORDER_LIST_LIMIT],
+  );
+  return rows.map((o) => ({
+    order_id: o.id,
+    restaurant_name: sanitizeText(o.restaurant_name).safe,
+    status: orderStatus(statusInput(o, deps.simSpeedup)),
+    total_inr: o.total_inr,
+    eta_minutes: o.eta_minutes,
+    placed_at: new Date(o.placed_ms).toISOString(),
+    items: o.items ?? [],
+  }));
 }
 
 export async function cancelOrder(

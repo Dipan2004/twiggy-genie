@@ -1772,6 +1772,104 @@ describe('T16 web plane: cookie-only read routes, history, results, streaming, b
     expect((await get(h, `/api/orders/${id}`, u)).status).toBe(401);
   });
 
+  /** the person orders one dish in a conversation of its own; returns the order id */
+  const order = async (u: U, dish: string) => {
+    const { conv } = await toPreview(h, u, dish);
+    script = thenSay('place_order', (c) => ({ confirmation_id: c.confirmation }), 'Placed.');
+    return (await say(h, u, 'yes', conv)).json.order.order_id as string;
+  };
+
+  it('/api/web/orders lists every order of the signed-in user, newest first, across conversations', async () => {
+    const u = await person(h);
+    expect((await get(h, '/api/web/orders', u)).json).toEqual({ orders: [] });
+    const dish = await dishOf(h);
+    const first = await order(u, dish);
+    const second = await order(u, dish);
+    const events = () =>
+      count(h, 'SELECT count(*)::int AS n FROM order_events WHERE order_id = $1', [first]);
+    const before = await events();
+    const r = await get(h, '/api/web/orders', u);
+    expect(r.status).toBe(200);
+    expect(r.json.orders.map((o: { order_id: string }) => o.order_id)).toEqual([second, first]);
+    const [d] = await q(
+      h,
+      'SELECT d.name, d.price_inr, r.name AS restaurant FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE d.id = $1',
+      [dish],
+    );
+    const o = r.json.orders[0];
+    expect(o).toEqual({
+      order_id: second,
+      restaurant_name: d.restaurant,
+      status: 'PLACED',
+      total_inr: d.price_inr,
+      eta_minutes: expect.any(Number),
+      placed_at: expect.any(String),
+      items: [{ name: d.name, quantity: 1, line_total_inr: d.price_inr }],
+    });
+    expect(Math.abs(Date.now() - Date.parse(o.placed_at))).toBeLessThan(600_000);
+    expect(await events()).toBe(before); // a list only reads
+
+    // the status is computed exactly as tracking computes it
+    await h.pool.query(
+      `UPDATE orders SET placed_at = placed_at - interval '2 days' WHERE id = $1`,
+      [first],
+    );
+    await h.pool.query('UPDATE orders SET cancelled_at = now() WHERE id = $1', [second]);
+    const later = (await get(h, '/api/web/orders', u)).json.orders;
+    expect(later.map((x: { status: string }) => x.status)).toEqual(['CANCELLED', 'DELIVERED']);
+    for (const x of later)
+      expect((await get(h, `/api/web/orders/${x.order_id}`, u)).json.status).toBe(x.status);
+  });
+
+  it('/api/web/orders never shows another user an order, whatever the request says', async () => {
+    const a = await person(h);
+    const b = await person(h);
+    const dish = await dishOf(h);
+    const ofA = await order(a, dish);
+    const ids = async (u: U, path = '/api/web/orders', headers = {}) => {
+      const r = await get(h, path, u, headers);
+      expect(r.status).toBe(200);
+      return r.json.orders.map((o: { order_id: string }) => o.order_id);
+    };
+    expect(await ids(b)).toEqual([]);
+    const ofB = await order(b, dish);
+    expect(await ids(a)).toEqual([ofA]);
+    expect(await ids(b)).toEqual([ofB]);
+    // the user comes from the session only
+    expect(await ids(b, `/api/web/orders?user_id=${a.id}&userId=${a.id}`)).toEqual([ofB]);
+    expect(await ids(b, '/api/web/orders', { 'x-user-id': a.id })).toEqual([ofB]);
+    expect((await get(h, `/api/web/orders/${ofA}`, b)).status).toBe(404); // nor its tracking
+
+    expect((await get(h, '/api/web/orders')).status).toBe(401); // no session
+    const { token } = await mintAgentToken(h.pool, a.id, 60);
+    const bearer = { authorization: `Bearer ${token}` };
+    expect((await get(h, '/api/web/orders', undefined, bearer)).status).toBe(401); // cookie plane only
+    const evil = { origin: 'https://evil.example' };
+    expect((await get(h, '/api/web/orders', a, evil)).status).toBe(403);
+  });
+
+  it('/api/web/orders shows the newest 50 at most (A85)', async () => {
+    const u = await person(h);
+    const id = await order(u, await dishOf(h));
+    await h.pool.query(
+      `WITH src AS (SELECT * FROM orders WHERE id = $1),
+       p AS (
+         INSERT INTO order_previews
+         SELECT x.* FROM order_previews o JOIN src ON o.id = src.preview_id, generate_series(1, 50) g,
+           jsonb_populate_record(NULL::order_previews, to_jsonb(o) || jsonb_build_object('id', gen_random_uuid(), 'token_hash', sha256(convert_to($1::text || g, 'UTF8')))) x
+         RETURNING id
+       )
+       INSERT INTO orders
+       SELECT x.* FROM src, (SELECT id, row_number() OVER () AS g FROM p) p,
+         jsonb_populate_record(NULL::orders, to_jsonb(src) || jsonb_build_object('id', gen_random_uuid(), 'preview_id', p.id, 'placed_at', src.placed_at + p.g * interval '1 second')) x`,
+      [id],
+    );
+    expect(await orders(h, u)).toBe(51);
+    const list = (await get(h, '/api/web/orders', u)).json.orders as { order_id: string }[];
+    expect(list).toHaveLength(50);
+    expect(list.map((o) => o.order_id)).not.toContain(id); // the oldest is the one left out
+  });
+
   it('history says which tool calls worked: a refused order is not a placed one, an accepted one is', async () => {
     const u = await person(h);
     const { conv } = await toPreview(h, u, await dishOf(h));
