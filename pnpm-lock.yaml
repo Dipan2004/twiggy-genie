@@ -276,7 +276,17 @@ importers:
         specifier: ^8.23.4
         version: 8.23.4
 
-  packages/evals: {}
+  packages/evals:
+    dependencies:
+      '@twiggy/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@twiggy/server':
+        specifier: workspace:*
+        version: link:../../apps/server
+      ai:
+        specifier: 7.1.18
+        version: 7.1.18(zod@4.6.7)
 
   packages/llm:
     dependencies:

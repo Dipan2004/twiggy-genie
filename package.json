@@ -24,7 +24,8 @@
     "format:check": "prettier --check .",
     "build": "pnpm -r build",
     "test:serial": "vitest run --maxWorkers=1",
-    "p0:status": "node scripts/p0-status.mjs"
+    "p0:status": "node scripts/p0-status.mjs",
+    "bench:provider": "pnpm --filter \"@twiggy/evals...\" build && node --env-file-if-exists=.env packages/evals/dist/bench.js"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4",
