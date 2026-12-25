@@ -78,6 +78,7 @@ describe('T12: a default search reads one city', () => {
       { query: 'house', min_rating: 4 },
       { dish_query: 'paneer', max_dish_price_inr: 300 },
       { veg_only: true, spice_min: 3, open_only: false },
+      { spice_max: 1 },
       { dish_query: 'no such dish' },
     ];
     let compared = 0;
@@ -614,6 +615,19 @@ describe('search filters and shape', () => {
     expect(r.restaurants.flatMap((x) => x.matching_dishes).every((d) => d.spice_level >= 4)).toBe(
       true,
     );
+  });
+  it('spice_max bounds the level from above, alone and together with spice_min', async () => {
+    const uid = await user();
+    const levels = async (f: object) =>
+      new Set(
+        (await search(uid, { limit: 20, ...f })).restaurants.flatMap((x) =>
+          x.matching_dishes.map((d) => d.spice_level),
+        ),
+      );
+    expect(Math.max(...(await levels({ spice_max: 1 })))).toBeLessThanOrEqual(1);
+    expect(await levels({ spice_min: 2, spice_max: 2 })).toEqual(new Set([2]));
+    expect(await levels({ spice_min: 3, spice_max: 2 })).toEqual(new Set());
+    for (const bad of [-1, 6, 1.5]) expect(() => search(uid, { spice_max: bad })).toThrow();
   });
   it('cuisine, min_rating, dish_query, veg_only and price filters narrow the result as documented', async () => {
     const uid = await user();

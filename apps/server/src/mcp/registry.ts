@@ -9,6 +9,7 @@ import type { Logger } from 'pino';
 import type { z } from 'zod';
 import type { Restrictions } from '../auth/restrictions.js';
 import { BAD_TEXT, hasBadText } from '../http.js';
+import { requestLog } from '../requestLog.js';
 import { argsHash, redactArgs, scrubTokens } from './audit.js';
 import {
   busyError,
@@ -157,6 +158,8 @@ export async function run(
   deps: RunDeps,
 ): Promise<Record<string, unknown>> {
   const t0 = performance.now();
+  const line = requestLog.getStore();
+  if (line) line.tool = name;
   let result: Record<string, unknown>;
   let error: ToolErrorBody | null = null;
   const bad = hasBadText(rawArgs);
@@ -183,7 +186,10 @@ export async function run(
   } catch (e) {
     if (e instanceof McpToolError) error = e.body;
     else if (isDbTimeout(e)) {
-      deps.logger.warn({ tool: name, code: (e as { code?: string }).code ?? 'pool' }, 'db timeout'); // code only
+      deps.logger.warn(
+        { tool: name, code: (e as { code?: string }).code ?? 'pool' },
+        'database unavailable',
+      ); // code only
       error = busyError();
     } else {
       deps.logger.error(

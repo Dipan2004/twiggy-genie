@@ -174,6 +174,8 @@ export interface PreviewRef {
   needs_over_budget_ok: boolean;
   needs_high_value_ok: boolean;
   total_inr: number;
+  /** above the saved budget when positive; null without one */
+  over_budget_by_inr: number | null;
 }
 /**
  * Can still be approved: ACTIVE, unexpired, and the cart has not changed since (the version only ever goes up, and every line or
@@ -184,7 +186,8 @@ const LIVE = `(status = 'ACTIVE' AND expires_at > now()
 /** The caller's own preview for a raw confirmation id (foreign or unknown ids find nothing). */
 export async function previewByConfirmation(db: Db, userId: string, raw: string): Promise<PreviewRef | null> {
   const { rows } = await db.query<PreviewRef>(
-    `SELECT id, ${LIVE} AS live, needs_over_budget_ok, needs_high_value_ok, total_inr
+    `SELECT id, ${LIVE} AS live, needs_over_budget_ok, needs_high_value_ok, total_inr,
+            total_inr - profile_budget_inr AS over_budget_by_inr
      FROM order_previews WHERE token_hash = $1 AND user_id = $2`,
     [sha(raw), userId],
   );
@@ -192,7 +195,8 @@ export async function previewByConfirmation(db: Db, userId: string, raw: string)
 }
 export async function previewById(db: Db, userId: string, id: string): Promise<PreviewRef | null> {
   const { rows } = await db.query<PreviewRef>(
-    `SELECT id, ${LIVE} AS live, needs_over_budget_ok, needs_high_value_ok, total_inr
+    `SELECT id, ${LIVE} AS live, needs_over_budget_ok, needs_high_value_ok, total_inr,
+            total_inr - profile_budget_inr AS over_budget_by_inr
      FROM order_previews WHERE id = $1 AND user_id = $2`,
     [id, userId],
   );

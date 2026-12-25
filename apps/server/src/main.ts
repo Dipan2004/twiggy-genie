@@ -6,12 +6,13 @@ import { closePool, getPool } from '@twiggy/db';
 import { createLlm, llmConfigFromEnv, type Llm } from '@twiggy/llm';
 import pino from 'pino';
 import { createApp } from './app.js';
+import { logFields } from './requestLog.js';
 import { assertArgon2Available } from './auth/crypto.js';
 import { assertHasherWorks, createHasher } from './auth/hasher.js';
 import { loadServerConfig } from './config.js';
 
 await assertArgon2Available(); // fail closed: never start on a runtime that cannot hash passwords
-const logger = pino({ level: process.env.LOG_LEVEL ?? 'info' });
+const logger = pino({ level: process.env.LOG_LEVEL ?? 'info', mixin: logFields });
 const config = loadServerConfig();
 const hasher = createHasher(config.hashMaxInFlight, config.hashMaxQueue, { logger });
 await assertHasherWorks(hasher); // and never without the worker that does it

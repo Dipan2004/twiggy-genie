@@ -385,6 +385,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
               line_total_inr: i.line_total_inr,
             })),
             needs_over_budget_ack: p.needs_over_budget_ok,
+            ...(p.needs_over_budget_ok ? { over_budget_by_inr: p.over_budget_by_inr } : {}),
             needs_high_value_ack: p.needs_high_value_ok,
           };
           await appendMessage(tx, convId, 'assistant', card);
