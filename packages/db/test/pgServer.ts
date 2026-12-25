@@ -37,18 +37,24 @@ export async function startTestServer(): Promise<TestServer> {
     await embedded.start();
     adminUrl = `postgres://postgres:pw@127.0.0.1:${port}/postgres`;
   }
-  const admin = new pg.Pool({ connectionString: adminUrl, max: 1 });
   let n = 0;
   return {
     async newDatabase() {
       const name = `tg_test_${process.pid}_${Date.now()}_${n++}`;
-      await admin.query(`CREATE DATABASE ${name}`);
+      // Not a Pool: pool.end() resolves before the socket has closed, so stop() could shut Postgres down
+      // under it, and the 57P01 message then failed the run as an uncaught error. client.end() waits.
+      const admin = new pg.Client({ connectionString: adminUrl });
+      await admin.connect();
+      try {
+        await admin.query(`CREATE DATABASE ${name}`);
+      } finally {
+        await admin.end();
+      }
       const u = new URL(adminUrl);
       u.pathname = `/${name}`;
       return u.toString();
     },
     async stop() {
-      await admin.end();
       if (embedded) await embedded.stop();
       if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); // Windows holds files briefly after pg stops
     },
