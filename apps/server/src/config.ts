@@ -39,6 +39,10 @@ export interface ServerConfig {
   /** A34: password hashes running at once / allowed to wait; beyond that => 429. */
   hashMaxInFlight: number;
   hashMaxQueue: number;
+  /** T12: /mcp requests worked on at once / allowed to wait / how long they wait, ms; beyond that => 503. */
+  mcpMaxInFlight: number;
+  mcpMaxQueue: number;
+  mcpMaxWaitMs: number;
   /** A2-A5: ETA constants (ETA_PREP_MODE, ETA_SPEED_KMH, ETA_ROAD_FACTOR, ETA_BUFFER_MIN). */
   eta: EtaConfig;
   /** A12: how long a preview's confirmation id lives (PREVIEW_TTL_SECONDS). */
@@ -132,6 +136,9 @@ export function loadServerConfig(
     signupIpLimit: int(env.SIGNUP_IP_LIMIT, 20, 'SIGNUP_IP_LIMIT', 1, 1_000_000),
     hashMaxInFlight: int(env.HASH_MAX_INFLIGHT, 4, 'HASH_MAX_INFLIGHT', 1, 16),
     hashMaxQueue: int(env.HASH_MAX_QUEUE, 16, 'HASH_MAX_QUEUE', 0, 1000),
+    mcpMaxInFlight: int(env.MCP_MAX_INFLIGHT, 16, 'MCP_MAX_INFLIGHT', 1, 200),
+    mcpMaxQueue: int(env.MCP_MAX_QUEUE, 200, 'MCP_MAX_QUEUE', 0, 5000),
+    mcpMaxWaitMs: int(env.MCP_MAX_WAIT_MS, 15_000, 'MCP_MAX_WAIT_MS', 100, 60_000),
     eta: etaConfigFromEnv(env),
     previewTtlSeconds: int(env.PREVIEW_TTL_SECONDS, 300, 'PREVIEW_TTL_SECONDS', 30, 3600),
     highValueThresholdInr: highValueThresholdFromEnv(env),

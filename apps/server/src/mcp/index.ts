@@ -1,15 +1,19 @@
 /**
  * POST /mcp: stateless Streamable HTTP via the official SDK v2 `createMcpHandler` (T05). We write no JSON-RPC: discovery,
  * initialize (legacy era), tools/list, tools/call, protocol errors, the 64 KB body cap and version checks are the SDK's.
- * Ours: method gate, Origin check, T06 bearer auth (before any body is read), per-request server bound to the token's user.
+ * Ours: method check, Origin check, the load gate (T12), T06 bearer auth (before any body is looked at), per-request server
+ * bound to the token's user.
  */
+import { timingSafeEqual } from 'node:crypto';
 import { createMcpHandler, McpServer, type McpRequestContext } from '@modelcontextprotocol/server';
 import type { Pool } from '@twiggy/db';
 import { Hono } from 'hono';
 import type { Logger } from 'pino';
 import type { z } from 'zod';
+import { createGate } from '../auth/hasher.js';
+import { sha256 } from '../auth/crypto.js';
 import type { ServerConfig } from '../config.js';
-import { bearerAuth, originCheck, type Env } from '../middleware/auth.js';
+import { bearerAuth, originCheck, type AuthVars } from '../middleware/auth.js';
 import { addToCartTool } from './tools/addToCart.js';
 import { cancelOrderTool } from './tools/cancelOrder.js';
 import { getMenuTool } from './tools/getMenu.js';
@@ -37,6 +41,61 @@ export interface McpDeps {
   logger: Logger;
   /** Tool services. Anything missing is a NOT_IMPLEMENTED boundary (T08-T11 supply them). */
   handlers?: Partial<ToolHandlers>;
+  /** The value of INSIDE_HEADER on the calls this process makes to itself (the Genie): they do not pass the gate. */
+  inside?: string;
+}
+
+export const INSIDE_HEADER = 'x-twiggy-inside';
+
+/** T12: what one request uses: its body, already read, and the tool calls it started. */
+type Env = { Variables: AuthVars & { request: Request; work: Promise<unknown>[] } };
+
+class McpBusy extends Error {
+  constructor(readonly why: 'full' | 'timeout') {
+    super('mcp is busy');
+  }
+}
+
+/** Both SDK generations report a non-2xx answer as a failed request with this text. */
+const busyResponse = () =>
+  new Response(
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32000, message: 'The server is busy. Try again in a few seconds.' },
+    }),
+    { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '5' } },
+  );
+
+/** The same request with its body in memory: at most one chunk over the cap, enough for the SDK to answer 413. */
+async function withBody(req: Request): Promise<Request> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = req.body?.getReader();
+  while (reader && size <= MAX_BODY_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.length;
+  }
+  reader?.releaseLock(); // what was not read is dropped by the HTTP server after the reply
+  return new Request(req.url, {
+    method: req.method,
+    headers: req.headers,
+    body: Buffer.concat(chunks),
+    signal: req.signal,
+  });
+}
+
+/** A change subscription stays open for as long as the client likes and does no work: the only reply that is not read to its end. */
+async function isSubscription(req: Request): Promise<boolean> {
+  const method = 'subscriptions/listen';
+  if (req.headers.get('mcp-method') !== method) return false;
+  const body: unknown = await req
+    .clone()
+    .json()
+    .catch(() => null);
+  return (body as { method?: unknown } | null)?.method === method;
 }
 
 /**
@@ -74,7 +133,7 @@ export async function unknownToolResponse(req: Request): Promise<Response | null
     if (done) break;
     size += value.length;
     if (size > MAX_BODY_BYTES) {
-      await reader.cancel();
+      void reader.cancel(); // settles only when the SDK has let go of the original too: never wait for it
       return null;
     }
     chunks.push(value);
@@ -112,7 +171,7 @@ export async function unknownToolResponse(req: Request): Promise<Response | null
   );
 }
 
-export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
+export function mcpRoutes({ pool, config, logger, handlers, inside }: McpDeps) {
   // implemented services first, then whatever the caller injects (tests), over the NOT_IMPLEMENTED boundary
   const catalog = { pool, eta: config.eta };
   const orders = {
@@ -141,6 +200,7 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
     if (!userId) throw new Error('authInfo missing'); // fail closed: never serve an unauthenticated instance
     const tokenId =
       typeof ctx.authInfo?.extra?.tokenId === 'string' ? ctx.authInfo.extra.tokenId : null;
+    const work = ctx.authInfo?.extra?.work as Promise<unknown>[];
     const tctx: ToolContext = { userId, tokenId, pool };
     const server = new McpServer({ name: 'twiggy-genie', version: '0.1.0' });
     for (const name of TOOL_NAMES) {
@@ -152,7 +212,11 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
           inputSchema: advertised(t.input) as never,
           outputSchema: t.output as never,
         },
-        ((args: unknown) => run(name, args, tctx, { handlers: all, logger })) as never,
+        ((args: unknown) => {
+          const running = run(name, args, tctx, { handlers: all, logger });
+          work.push(running);
+          return running;
+        }) as never,
       );
     }
     return server;
@@ -163,6 +227,13 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
     onerror: (e) => logger.error({ err: e.message }, 'mcp transport error'), // message only: never tokens or bodies
   });
 
+  const gate = createGate(config.mcpMaxInFlight, config.mcpMaxQueue, {
+    maxWaitMs: config.mcpMaxWaitMs,
+    refusal: (why) => new McpBusy(why),
+  });
+  const fromInside = (sent: string | undefined) =>
+    inside !== undefined && sent !== undefined && timingSafeEqual(sha256(sent), sha256(inside));
+
   const app = new Hono<Env>();
   // Stateless: there is no stream to open or session to close. 405 before auth (reveals nothing).
   app.on(['GET', 'DELETE', 'PUT', 'PATCH', 'HEAD', 'OPTIONS'], '/', (c) => {
@@ -172,16 +243,50 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
   app.post(
     '/',
     originCheck(config),
+    // T12, the load gate. A slot is held for the server's own work only, never for a slow client: the body is read before
+    // the queue and the reply is read to its end here. It is given back when the tool itself has finished, also when the
+    // client left (the SDK then ends the reply at once, but a tool that has started runs on).
+    async (c, next) => {
+      const { signal } = c.req.raw;
+      c.set('work', []);
+      if (!c.req.header('authorization')) return next(); // 401 without any work: takes no place in the queue
+      try {
+        c.set('request', await withBody(c.req.raw));
+      } catch {
+        return new Response(null, { status: 400 }); // the client stopped sending
+      }
+      if (fromInside(c.req.header(INSIDE_HEADER))) return next();
+      try {
+        return await gate.run(async () => {
+          const subscription = await isSubscription(c.get('request'));
+          await next();
+          if (subscription) return;
+          try {
+            const reply = c.res;
+            const body = reply.body && (await reply.arrayBuffer());
+            c.res = undefined; // or Hono would merge the old reply's headers into the new one
+            c.res = new Response(body, reply);
+          } finally {
+            await Promise.allSettled(c.get('work'));
+          }
+        }, signal);
+      } catch (e) {
+        if (signal.aborted) return new Response(null, { status: 499 }); // nobody is there to read it
+        if (!(e instanceof McpBusy)) throw e;
+        logger.warn({ reason: e.why, inFlight: gate.inFlight, queued: gate.queued }, 'mcp busy');
+        return busyResponse();
+      }
+    },
     bearerAuth(pool, { scope: MCP_SCOPE }),
-    async (c, next) => (await unknownToolResponse(c.req.raw)) ?? next(), // after auth, before the SDK
+    async (c, next) => (await unknownToolResponse(c.get('request'))) ?? next(), // after auth, before the SDK
     (c) => {
       const b = c.get('bearer');
-      return handler.fetch(c.req.raw, {
+      return handler.fetch(c.get('request'), {
         authInfo: {
           token: '[redacted]',
           clientId: b.user_id,
           scopes: b.scopes,
-          extra: { tokenId: b.token_id },
+          extra: { tokenId: b.token_id, work: c.get('work') },
         },
       });
     },

@@ -187,7 +187,11 @@ function etaFor(d: DishRow, r: RestaurantRow, caller: Caller, cfg: EtaConfig) {
   return res.ok ? res : null;
 }
 
-const decide = (c: Caller, d: DishRow, r: RestaurantRow): DishDecision =>
+const decide = (
+  c: Caller,
+  d: Pick<DishRow, 'veg_type' | 'jain_friendly' | 'allergens_present' | 'allergens_covered'>,
+  r: Pick<RestaurantRow, 'is_open' | 'city'>,
+): DishDecision =>
   evaluateDish(
     c.profile,
     {
@@ -228,6 +232,45 @@ const UNTRUSTED_SEARCH = [
 ];
 const UNTRUSTED_MENU = ['restaurant.name', 'restaurant.description', 'dishes[].name'];
 
+/** The SQL filters of a search: $1-$4 on the restaurant, $5 the one city to read (null = all), $6-$9 on the dish. */
+const RESTAURANT_MATCHES = `($1::boolean = false OR r.is_open = true)
+        AND ($2::numeric IS NULL OR r.rating >= $2)
+        AND ($3::text IS NULL OR position(lower($3) in lower(r.cuisine)) > 0)
+        AND ($4::text IS NULL OR position(lower($4) in lower(r.name)) > 0 OR position(lower($4) in lower(r.cuisine)) > 0)`;
+const IN_CITY = `($5::text IS NULL OR lower(btrim(r.city)) = $5)`;
+const DISH_MATCHES = `($6::boolean IS NOT TRUE OR d.veg_type = 'veg')
+        AND ($7::int IS NULL OR d.price_inr <= $7)
+        AND ($8::int IS NULL OR d.spice_level >= $8)
+        AND ($9::text IS NULL OR position(lower($9) in lower(d.name)) > 0)`;
+
+/**
+ * The matching dishes outside the caller's city, for the hidden count only. PostgreSQL groups the ones that differ in nothing
+ * `evaluateDish` looks at, so the policy still decides (once per group) and hardly any rows are read into this process.
+ * `at` is where the first of the group stands in the catalogue: the summary names its reasons in that order.
+ */
+async function decideOtherCities(
+  pool: Pool,
+  caller: Caller,
+  filters: unknown[],
+): Promise<{ at: string; decision: DishDecision }[]> {
+  const { rows } = await pool.query<
+    Parameters<typeof decide>[1] & Parameters<typeof decide>[2] & { n: number; at: string }
+  >(
+    `SELECT r.is_open, min(r.city) AS city, d.veg_type, d.jain_friendly, d.allergens_present, d.allergens_covered,
+            count(*)::int AS n, min(r.id || d.id) AS at
+       FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+      WHERE ${RESTAURANT_MATCHES} AND NOT ${IN_CITY} AND ${DISH_MATCHES}
+      GROUP BY r.is_open, d.veg_type, d.jain_friendly, d.allergens_present, d.allergens_covered`,
+    filters,
+  );
+  return rows.flatMap((g) =>
+    Array<{ at: string; decision: DishDecision }>(g.n).fill({
+      at: g.at,
+      decision: decide(caller, g, g),
+    }),
+  );
+}
+
 export async function searchRestaurants(
   { pool, eta: etaCfg }: CatalogDeps,
   userId: string,
@@ -244,38 +287,39 @@ export async function searchRestaurants(
       },
     );
 
+  // A default search lists only restaurants of the caller's city, so it reads only those. Showing ineligible dishes needs all
+  // of them, and so does an ETA bound: what lies outside it is not counted as hidden, and only computeEta can say what does.
+  const home =
+    input.include_ineligible || input.max_eta_minutes !== undefined
+      ? null
+      : caller.profile.city?.trim().toLowerCase() || null;
   // open_only is a plain SQL filter on the stored flag. It can only NARROW the result; it never says a restaurant is open.
+  const filters = [
+    input.open_only,
+    input.min_rating ?? null,
+    input.cuisine ?? null,
+    input.query ?? null,
+    home,
+    input.veg_only ?? null,
+    input.max_dish_price_inr ?? null,
+    input.spice_min ?? null,
+    input.dish_query ?? null,
+  ];
   const rs = await pool.query<RestaurantRow>(
     `SELECT id, name, city, cuisine, description, lat, lng, rating, is_open, price_band
-       FROM restaurants
-      WHERE ($1::boolean = false OR is_open = true)
-        AND ($2::numeric IS NULL OR rating >= $2)
-        AND ($3::text IS NULL OR position(lower($3) in lower(cuisine)) > 0)
-        AND ($4::text IS NULL OR position(lower($4) in lower(name)) > 0 OR position(lower($4) in lower(cuisine)) > 0)
+       FROM restaurants r
+      WHERE ${RESTAURANT_MATCHES} AND ${IN_CITY}
       ORDER BY id`,
-    [input.open_only, input.min_rating ?? null, input.cuisine ?? null, input.query ?? null],
+    filters.slice(0, 5),
   );
-  const ids = rs.rows.map((r) => r.id);
-  const ds = ids.length
-    ? await pool.query<DishRow>(
-        `SELECT id, restaurant_id, name, veg_type, jain_friendly, spice_level, price_inr, prep_minutes, rating,
-                allergens_present, allergens_covered
-           FROM dishes
-          WHERE restaurant_id = ANY($1)
-            AND ($2::boolean IS NOT TRUE OR veg_type = 'veg')
-            AND ($3::int IS NULL OR price_inr <= $3)
-            AND ($4::int IS NULL OR spice_level >= $4)
-            AND ($5::text IS NULL OR position(lower($5) in lower(name)) > 0)
-          ORDER BY id`,
-        [
-          ids,
-          input.veg_only ?? null,
-          input.max_dish_price_inr ?? null,
-          input.spice_min ?? null,
-          input.dish_query ?? null,
-        ],
-      )
-    : { rows: [] as DishRow[] };
+  const ds = await pool.query<DishRow>(
+    `SELECT d.id, d.restaurant_id, d.name, d.veg_type, d.jain_friendly, d.spice_level, d.price_inr, d.prep_minutes, d.rating,
+            d.allergens_present, d.allergens_covered
+       FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+      WHERE ${RESTAURANT_MATCHES} AND ${IN_CITY} AND ${DISH_MATCHES}
+      ORDER BY d.id`,
+    filters,
+  );
 
   const byRestaurant = new Map<string, DishRow[]>();
   for (const d of ds.rows) {
@@ -285,7 +329,7 @@ export async function searchRestaurants(
   }
 
   const cleaner = new TextCleaner();
-  const hiddenDecisions: DishDecision[] = [];
+  const hidden = home === null ? [] : await decideOtherCities(pool, caller, filters);
   const found: (SearchOut['restaurants'][number] & { _best: number })[] = [];
 
   for (const r of rs.rows) {
@@ -299,7 +343,8 @@ export async function searchRestaurants(
     const scored = candidates.map((d) => ({ d, decision: decide(caller, d, r) }));
     const ok = scored.filter((x) => x.decision.eligible);
     const bad = scored.filter((x) => !x.decision.eligible);
-    if (!input.include_ineligible) for (const x of bad) hiddenDecisions.push(x.decision);
+    if (!input.include_ineligible)
+      for (const x of bad) hidden.push({ at: r.id + x.d.id, decision: x.decision });
 
     // A closed restaurant is listed only when the caller asked to see closed ones (open_only=false); it is never eligible.
     // One of another city is listed only with include_ineligible.
@@ -364,7 +409,8 @@ export async function searchRestaurants(
   );
   await cleaner.record(pool, userId);
 
-  const h = hiddenSummary(hiddenDecisions);
+  hidden.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const h = hiddenSummary(hidden.map((x) => x.decision));
   return {
     restaurants: page,
     total_matching_restaurants: found.length,
