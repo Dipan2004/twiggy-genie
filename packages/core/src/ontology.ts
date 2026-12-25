@@ -50,7 +50,7 @@ const WORDS: readonly (readonly [readonly string[], string])[] = [
   [['peanut', 'tree_nut'], 'nut nuts'], // deliberately BOTH
   [
     ['tree_nut'],
-    'tree_nuts treenut treenuts almond almonds badam cashew cashews kaju walnut walnuts akhrot pistachio pistachios pista hazelnut hazelnuts pecan pecans almond_nut almond_nuts cashew_nut cashew_nuts wal_nut wal_nuts pistachio_nut pistachio_nuts hazel_nut hazel_nuts pecan_nut pecan_nuts brazil_nut brazil_nuts macadamia macadamias macadamia_nut macadamia_nuts',
+    'tree_nuts treenut treenuts almond almonds badam cashew cashews kaju walnut walnuts akhrot pistachio pistachios pista hazelnut hazelnuts pecan pecans almond_nut almond_nuts cashew_nut cashew_nuts wal_nut wal_nuts pistachio_nut pistachio_nuts hazel_nut hazel_nuts pecan_nut pecan_nuts brazil_nut brazil_nuts',
   ],
   [
     ['dairy'],

@@ -99,7 +99,7 @@ describe('normalizeAllergens', () => {
     ],
     [
       'tree_nut',
-      'cashew nut, cashew nuts, almond nuts, walnut allergy, hazel nut, pistachio nuts, pecan nuts, brazil nuts, macadamia, tree nut allergy',
+      'cashew nut, cashew nuts, almond nuts, walnut allergy, hazel nut, pistachio nuts, pecan nuts, brazil nuts, tree nut allergy',
     ],
     ['dairy', 'milk allergy, dairy allergic'],
   ])('written apart or with "allergy": %s: %s', (want, words) => {
@@ -130,6 +130,7 @@ describe('normalizeAllergens', () => {
     const words = [
       'peanutt',
       'coconut',
+      'macadamia',
       'sesame',
       'til',
       'mustard',

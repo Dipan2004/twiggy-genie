@@ -3,6 +3,7 @@
  * Approvals are created HERE, from the human's raw message (or an Approve click), never by the model or the agent runtime.
  */
 import { createHash } from 'node:crypto';
+import { setImmediate as nextTick } from 'node:timers/promises';
 import {
   addDailySpendPaise,
   appendMessage,
@@ -13,6 +14,7 @@ import {
   finishedTurn,
   invalidateApprovals,
   isCardRow,
+  isDbTimeout,
   latestCard,
   latestConversation,
   liveApproval,
@@ -31,6 +33,7 @@ import type { Llm } from '@twiggy/llm';
 import type { ModelMessage } from 'ai';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
+import type { Logger } from 'pino';
 import { z } from 'zod';
 import { createGate } from '../auth/hasher.js';
 import type { Restrictions } from '../auth/restrictions.js';
@@ -107,6 +110,7 @@ const body = z
 export interface ChatDeps {
   pool: Pool;
   config: ServerConfig;
+  logger: Logger;
   /** undefined = no model configured (LLM_CHAIN unset): /api/chat answers 503, nothing else is affected */
   llm?: Llm;
   /** how the Genie reaches /mcp (default: global fetch against config.genieMcpUrl); tests route it into the app */
@@ -175,7 +179,7 @@ const polite = (status: 429 | 503, code: string, message: string) =>
 const MAX_WAITING_TURNS = 8;
 const MAX_WAIT_MS = 10_000;
 
-export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env> {
+export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): Hono<Env> {
   const app = new Hono<Env>();
   // turns running in THIS process (A60)
   const turns = createGate(config.genieMaxConcurrentTurns, MAX_WAITING_TURNS, {
@@ -438,11 +442,12 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
             const convId = req.conversation_id ?? (await createConversation(tx, userId));
             // read under the conversation's lock: everything the person ever stated here goes into the token of this turn
             const lines = await plainLines(tx, convId);
-            const before = restrictionsIn(
-              lines
-                .filter((l) => l.role === 'user')
-                .map((l) => (l.asked ? asAnswer(l.text) : l.text)),
-            );
+            let before = restrictionsIn([]);
+            for (const l of lines)
+              if (l.role === 'user') {
+                before = restrictionsIn([l.asked ? asAnswer(l.text) : l.text], before);
+                await nextTick(); // a long chat must not hold up everyone else's requests
+              }
             const text = req.message ?? '';
             const said: Said = {
               before,
@@ -523,9 +528,17 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
         });
         await Promise.all(pending);
         await send(r.status === 200 ? 'done' : 'failed', r.json);
-      } catch {
+      } catch (e) {
+        // the status is sent already, so app.onError never sees this
+        const busy = isDbTimeout(e);
+        if (busy)
+          logger.warn({ code: (e as { code?: string }).code ?? 'pool' }, 'database unavailable');
+        else logger.error({ err: (e as Error).message }, 'chat turn failed'); // message only
         await send('failed', {
-          error: { code: 'INTERNAL', message: 'Something went wrong. Please try again.' },
+          error: {
+            code: busy ? 'DB_BUSY' : 'INTERNAL',
+            message: 'Something went wrong. Please try again.',
+          },
         });
       } finally {
         leave();

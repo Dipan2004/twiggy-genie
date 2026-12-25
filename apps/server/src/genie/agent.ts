@@ -91,7 +91,18 @@ export function requestIds(turnKey: string) {
     take(args: Record<string, unknown>): string {
       const p = addToCartIn.safeParse({ ...args, request_id: undefined });
       const call = p.success
-        ? { ...p.data, beneficiary: p.data.beneficiary?.trim() || 'self' }
+        ? [
+            p.data.quantity ?? p.data.qty ?? 1,
+            // the quantity is above, however it was spelled; restaurant_id is only a check
+            {
+              ...p.data,
+              quantity: undefined,
+              qty: undefined,
+              restaurant_id: undefined,
+              beneficiary: undefined,
+            },
+            p.data.beneficiary?.trim() || 'self',
+          ]
         : args;
       for (let nth = 0; ; nth++) {
         const text = JSON.stringify([turnKey, 'add_to_cart', call, nth]);

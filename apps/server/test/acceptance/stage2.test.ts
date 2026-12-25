@@ -1,6 +1,6 @@
 /**
  * Independent acceptance check of stage 2 (T5, T6, T10, T12, T14, T17, T19): only what the other tests lack.
- * The sentences were written before the reader was opened. `it.fails` marks a confirmed product defect.
+ * The sentences were written before the reader was opened. All 15 defects it confirmed are fixed since.
  */
 import { withTx } from '@twiggy/db';
 import { createLlm } from '@twiggy/llm';
@@ -51,7 +51,7 @@ const STATED: S[] = [
     ['dairy'],
   ],
 ];
-/** nothing at all is blocked */
+/** missed at first; fixed since */
 const MISSED: S[] = [
   ['My daughter breaks out in hives if she has eggs. Dinner for 3 under 700 please', ['egg']],
   ['I carry an EpiPen for peanuts', ['peanut']],
@@ -94,7 +94,7 @@ const check = ([t, allergens, diet]: S) => {
 };
 describe('T5 wording', () => {
   for (const s of STATED) it(`enforced: ${s[0]}`, () => check(s));
-  for (const s of MISSED) it.fails(`missed: ${s[0]}`, () => check(s));
+  for (const s of MISSED) it(`was missed: ${s[0]}`, () => check(s));
   it.each(PLAIN)('plain: %s', (t) => {
     const { allergens, diet } = readRestrictions(t);
     expect({ allergens, diet }).toEqual({ allergens: [], diet: undefined });
@@ -110,14 +110,14 @@ describe('T5 wording', () => {
     ['nothing', []],
     ['no allergies', []],
   ])('bare answer: %s', (t, a) => expect(answer(t)).toEqual(a));
-  it.fails.each([
+  it.each([
     ['peanuts and shellfish please', 'shellfish'],
     ['eggs, thanks', 'egg'],
     ['egg n milk', 'egg'],
     ['peanuts, but not too serious', 'peanut'],
     ['um, peanuts I think', 'peanut'],
     ['my son: eggs', 'egg'],
-  ])('bare answer missed: %s', (t, a) => expect(answer(t)).toContain(a));
+  ])('bare answer, was missed: %s', (t, a) => expect(answer(t)).toContain(a));
   it('removes what is named, and only that', () => {
     const r = { allergens: ['peanut', 'dairy'], diet: 'veg' as const };
     expect(withoutRemoved('remove the milk restriction', r)).toEqual({
@@ -269,30 +269,26 @@ const PLACE: Act = ['place_order', {}];
 
 describe('T5 over HTTP', () => {
   // every turn reads all earlier messages again; a line break costs a whole pass of the patterns
-  it.fails(
-    'a chat full of blank lines does not hold up the server',
-    async () => {
-      const u = await person();
-      const { conversation_id } = (await say(u, { message: 'hi' })).json;
-      await h.pool.query(
-        `INSERT INTO messages (conversation_id, role, content)
+  it('a chat full of blank lines does not hold up the server', async () => {
+    const u = await person();
+    const { conversation_id } = (await say(u, { message: 'hi' })).json;
+    await h.pool.query(
+      `INSERT INTO messages (conversation_id, role, content)
        SELECT $1, 'user', to_jsonb($2::text) FROM generate_series(1, 38)`,
-        [conversation_id, `a${'\n'.repeat(1998)}b`],
-      );
-      let last = performance.now();
-      let worst = 0;
-      const tick = setInterval(() => {
-        worst = Math.max(worst, performance.now() - last);
-        last = performance.now();
-      }, 5);
-      const r = await say(u, { message: 'hi again', conversation_id });
-      await new Promise((ok) => setTimeout(ok, 20));
-      clearInterval(tick);
-      expect(r.status).toBe(200);
-      expect(worst).toBeLessThan(500);
-    },
-    60_000,
-  );
+      [conversation_id, `a${'\n'.repeat(1998)}b`],
+    );
+    let last = performance.now();
+    let worst = 0;
+    const tick = setInterval(() => {
+      worst = Math.max(worst, performance.now() - last);
+      last = performance.now();
+    }, 5);
+    const r = await say(u, { message: 'hi again', conversation_id });
+    await new Promise((ok) => setTimeout(ok, 20));
+    clearInterval(tick);
+    expect(r.status).toBe(200);
+    expect(worst).toBeLessThan(500);
+  }, 60_000);
 });
 
 describe('T6: over the saved budget', () => {

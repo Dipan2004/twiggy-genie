@@ -264,7 +264,17 @@ describe('/mcp', () => {
       expect(busyLogs()).toHaveLength(1);
       expect(busyLogs()[0]).toMatchObject({ reason: 'full', inFlight: 2, queued: 2 });
       expect(Object.keys(busyLogs()[0]!).sort()).toEqual(
-        ['hostname', 'inFlight', 'level', 'msg', 'pid', 'queued', 'reason', 'time'].sort(),
+        [
+          'hostname',
+          'inFlight',
+          'level',
+          'msg',
+          'pid',
+          'queued',
+          'reason',
+          'request_id',
+          'time',
+        ].sort(),
       );
       expect(h.logs.join('')).not.toContain(token);
     },

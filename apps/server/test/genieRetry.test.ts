@@ -371,7 +371,7 @@ describe('the server dies after a tool ran and before the turn was saved', () =>
     const u = await person();
     const body = { message: 'add a dosa', client_message_id: randomUUID() };
     script = thenDie(add(dish));
-    expect((await post(u, body)).status).toBe(500);
+    expect((await post(u, body)).status).toBe(503); // T14: a lost database connection
     expect(await cart(u)).toEqual({ [dish]: 1 }); // the tool's own transaction stands
     expect(await conversations(u)).toBe(0); // the turn is gone, and leaves no empty conversation behind
     script = add(dish, { quantity: 1, mode: 'increment' }); // the defaults, written out
@@ -386,7 +386,7 @@ describe('the server dies after a tool ran and before the turn was saved', () =>
     const one: Act = { tool: 'add_to_cart', args: { dish_id: dish } };
     const both = (c: Ctx) => (c.step === 0 ? [one, one] : { text: 'Added.' });
     script = thenDie(both);
-    expect((await post(u, body)).status).toBe(500);
+    expect((await post(u, body)).status).toBe(503); // T14: a lost database connection
     expect(await cart(u)).toEqual({ [dish]: 2 });
     script = both;
     expect((await post(u, body)).status).toBe(200);
@@ -416,7 +416,7 @@ describe('the server dies after a tool ran and before the turn was saved', () =>
       c.step === 1 && !c.seen.includes('CROSS_RESTAURANT') ? steps[3]! : steps[c.step]!;
     const body = { message: 'a dosa instead', client_message_id: randomUUID() };
     script = thenDie(swap, 3);
-    expect((await post(u, body)).status).toBe(500);
+    expect((await post(u, body)).status).toBe(503); // T14: a lost database connection
     expect(await cart(u)).toEqual({ [dish]: 1 });
     script = swap;
     const r = await post(u, body);
@@ -429,7 +429,7 @@ describe('the server dies after a tool ran and before the turn was saved', () =>
     const p = await preview(u);
     const body = { conversation_id: p.conv, message: 'yes', client_message_id: randomUUID() };
     script = thenDie(place);
-    expect((await post(u, body)).status).toBe(500);
+    expect((await post(u, body)).status).toBe(503); // T14: a lost database connection
     expect(await orders(u)).toBe(1);
     script = place;
     expect((await post(u, body)).json).toMatchObject({ order: null, trace: [{ refused: true }] });
@@ -442,7 +442,7 @@ describe('the server dies after a tool ran and before the turn was saved', () =>
     const u = await person();
     const body = { message: 'add something nice', client_message_id: randomUUID() };
     script = thenDie(add(dish));
-    expect((await post(u, body)).status).toBe(500);
+    expect((await post(u, body)).status).toBe(503); // T14: a lost database connection
     script = add(other);
     expect((await post(u, body)).status).toBe(200);
     expect(await cart(u)).toEqual({ [dish]: 1, [other]: 1 });

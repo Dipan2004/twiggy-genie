@@ -122,7 +122,7 @@ export function createApp({
   app.route('/api/eval/token', evalTokenRoutes(pool, config));
   app.route('/api/auth', authRoutes(pool, config, hasher));
   app.route('/api/profile', profileRoutes(pool, config));
-  app.route('/api/chat', chatRoutes({ pool, config, llm, mcpFetch: insideFetch }));
+  app.route('/api/chat', chatRoutes({ pool, config, logger, llm, mcpFetch: insideFetch }));
   app.route('/api/web', webRoutes(pool, config));
   app.route('/api/cart', cartRoutes(pool));
   app.route('/api/restaurants', restaurantRoutes({ pool, eta: config.eta }, mcp.gate));
