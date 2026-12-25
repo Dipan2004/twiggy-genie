@@ -163,6 +163,7 @@ function dishOut(
     veg: d.veg_type === 'veg',
     veg_type: d.veg_type,
     jain_friendly: d.jain_friendly,
+    allergens_present: d.allergens_present,
     spice_level: d.spice_level,
     prep_minutes: d.prep_minutes,
     rating: Number(d.rating),

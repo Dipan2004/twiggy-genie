@@ -329,18 +329,18 @@ describe('P0-33 / P0-34 concurrency and request_id', () => {
     expect(again.cart.version).toBe(first.cart.version);
     expect(await qtyOf(u, d)).toBe(1);
   });
-  it('the dedup window is 60 s: an older request_id counts as new, a fresh one does not', async () => {
+  it('the dedup window is 5 minutes: an older request_id counts as new, a fresh one does not', async () => {
     const u = await user();
     const d = await dish(OPEN);
     await add(u, { dish_id: d, request_id: 'req-window-1234' });
     await h.pool.query(
-      `UPDATE cart_requests SET created_at = now() - interval '59 seconds' WHERE request_id = 'req-window-1234'`,
+      `UPDATE cart_requests SET created_at = now() - interval '299 seconds' WHERE request_id = 'req-window-1234'`,
     );
     expect((await add(u, { dish_id: d, request_id: 'req-window-1234' })).idempotent_replay).toBe(
       true,
     );
     await h.pool.query(
-      `UPDATE cart_requests SET created_at = now() - interval '61 seconds' WHERE request_id = 'req-window-1234'`,
+      `UPDATE cart_requests SET created_at = now() - interval '301 seconds' WHERE request_id = 'req-window-1234'`,
     );
     expect((await add(u, { dish_id: d, request_id: 'req-window-1234' })).idempotent_replay).toBe(
       false,

@@ -24,8 +24,8 @@ type AddIn = z.output<typeof S.addToCartIn>;
 export type CartView = z.output<typeof S.viewCartOut>['cart'];
 type CartOut = z.output<typeof S.addToCartOut>;
 
-/** A46: a request_id is remembered for this long (HANDOFF §6 / TASKS T09: 60 s). */
-export const REQUEST_ID_WINDOW_SECONDS = 60;
+/** A46: a request_id is remembered for this long (T13; HANDOFF §6 said 60 s). */
+export const REQUEST_ID_WINDOW_SECONDS = 300;
 const MAX_LINE_QTY = 20;
 const UNTRUSTED = { untrusted: true as const, untrusted_fields: ['cart.items[].name'] };
 

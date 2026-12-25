@@ -3,8 +3,9 @@ import { withTx } from '@twiggy/db';
 import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { McpToolError } from '../src/mcp/errors.ts';
-import { addToCartIn, placeOrderIn, previewOrderIn } from '../src/mcp/schemas.ts';
+import { addToCartIn, cancelOrderIn, placeOrderIn, previewOrderIn } from '../src/mcp/schemas.ts';
 import { addToCart, viewCart, setStatedLimit } from '../src/services/cart.ts';
+import { cancelOrder } from '../src/services/lifecycle.ts';
 import { placeOrder, previewOrder, type OrderDeps } from '../src/services/orders.ts';
 import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
@@ -822,6 +823,88 @@ describe('expiry (P0-27)', () => {
       [u.id],
     );
     expect((await pl(u, p.confirmation_id)).idempotent_replay).toBe(false);
+  });
+});
+
+describe('a used confirmation id: a replay until it expires, a refusal afterwards', () => {
+  const expire = (u: U) =>
+    h.pool.query(
+      `UPDATE order_previews SET created_at = now() - interval '2 minutes', expires_at = now() - interval '1 second' WHERE user_id = $1`,
+      [u.id],
+    );
+  async function placed() {
+    const { u } = await ready(200);
+    const { confirmation_id } = await pv(u);
+    return { u, confirmation_id, order: await pl(u, confirmation_id) };
+  }
+  function expectUsedAndExpired(e: Awaited<ReturnType<typeof fail>>, orderId: string) {
+    expect(e.code).toBe('PREVIEW_EXPIRED');
+    expect(e.message).toMatch(/expired/);
+    expect(e.message).toContain(orderId);
+    expect(e.message).toMatch(/not placed again/);
+    expect(e.suggestion).toMatch(/track_order/);
+    expect(e.suggestion).not.toMatch(/preview_order/); // that advice would lead to a second order
+    expect(e.details).toEqual({ order_id: orderId });
+    expect(e.retryable).toBe(false);
+  }
+
+  it('before expiry the original order comes back; after it the id is refused and names that order', async () => {
+    const { u, confirmation_id, order } = await placed();
+    expect(await pl(u, confirmation_id)).toEqual({ ...order, idempotent_replay: true });
+    await expire(u);
+    for (let i = 0; i < 2; i++)
+      expectUsedAndExpired(await fail(pl(u, confirmation_id)), order.order_id);
+    expect(await nOrders(u)).toBe(1);
+    expect(await statusOf(confirmation_id)).toBe('CONSUMED');
+  });
+  it('20 parallel calls after expiry are all refused with the same order; still one order', async () => {
+    const { u, confirmation_id, order } = await placed();
+    await expire(u);
+    const es = await Promise.all(Array.from({ length: 20 }, () => fail(pl(u, confirmation_id))));
+    for (const e of es) expectUsedAndExpired(e, order.order_id);
+    expect(await nOrders(u)).toBe(1);
+  });
+  it('a call that starts before expiry but waits for the cart lock past it is refused', async () => {
+    const { u, confirmation_id, order } = await placed();
+    const blocker = await h.pool.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT 1 FROM carts WHERE user_id = $1 FOR UPDATE', [u.id]);
+      await h.pool.query(
+        `UPDATE order_previews SET expires_at = clock_timestamp() + interval '1 second' WHERE user_id = $1`,
+        [u.id],
+      );
+      const waiting = fail(pl(u, confirmation_id));
+      await blocker.query('SELECT pg_sleep(1.3)');
+      await blocker.query('COMMIT');
+      expectUsedAndExpired(await waiting, order.order_id);
+    } finally {
+      blocker.release();
+    }
+    expect(await nOrders(u)).toBe(1);
+  });
+  it('a cancelled order: a replay says CANCELLED before expiry, a refusal names it afterwards', async () => {
+    const { u, confirmation_id, order } = await placed();
+    await cancelOrder(deps, u.id, cancelOrderIn.parse({ order_id: order.order_id }));
+    expect(await pl(u, confirmation_id)).toMatchObject({
+      order_id: order.order_id,
+      status: 'CANCELLED',
+      idempotent_replay: true,
+    });
+    await expire(u);
+    expectUsedAndExpired(await fail(pl(u, confirmation_id)), order.order_id);
+    expect(await nOrders(u)).toBe(1);
+  });
+  it('another user gets the same NOT_FOUND as for an unknown id, before and after expiry', async () => {
+    const { u, confirmation_id } = await placed();
+    const other = await user();
+    const unknown = await fail(pl(other, 'tgc_' + 'x'.repeat(43)));
+    expect(unknown.code).toBe('NOT_FOUND');
+    expect(await fail(pl(other, confirmation_id))).toEqual(unknown);
+    await expire(u);
+    expect(await fail(pl(other, confirmation_id))).toEqual(unknown);
+    expect(await nOrders(other)).toBe(0);
+    expect(await nOrders(u)).toBe(1);
   });
 });
 
