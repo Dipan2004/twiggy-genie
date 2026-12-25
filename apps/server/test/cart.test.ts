@@ -6,7 +6,16 @@ import { McpToolError } from '../src/mcp/errors.ts';
 import { addToCartIn } from '../src/mcp/schemas.ts';
 import { addToCart, setOrderCap, viewCart } from '../src/services/cart.ts';
 import { withTx } from '@twiggy/db';
-import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
+import { newToken } from '../src/auth/crypto.ts';
+import {
+  call,
+  goodSignup,
+  harness,
+  sessionCookie,
+  stopServer,
+  toolBody,
+  type Harness,
+} from './helpers.ts';
 
 let h: Harness;
 beforeAll(async () => {
@@ -376,6 +385,104 @@ describe('P0-33 / P0-34 concurrency and request_id', () => {
     expect((await add(b, { dish_id: d, request_id: 'req-shared-1234' })).idempotent_replay).toBe(
       false,
     );
+  });
+});
+
+describe('a token or confirmation id is refused as a request_id or beneficiary, and never repeated or stored', () => {
+  const tgc = () => `tgc_${newToken('mcp').token.slice(7)}`;
+  /** One real /mcp request: the whole response text, and the tool result inside it. */
+  const mcp = async (u: U, args: Record<string, unknown>) => {
+    const r = await call(h, 'POST', '/mcp', {
+      headers: {
+        authorization: `Bearer ${u.token}`,
+        accept: 'application/json, text/event-stream',
+      },
+      body: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'add_to_cart', arguments: args },
+      },
+    });
+    const result = JSON.parse(/^data: (.*)$/m.exec(r.text)![1]!).result;
+    return { text: r.text, body: toolBody<{ error?: { code: string; message: string } }>(result) };
+  };
+  /** The part of the value that no answer, log line or table may hold (a field may cut the value short). */
+  const nowhere = async (part: string) => {
+    expect(h.logs.join('\n')).not.toContain(part);
+    const tables = (
+      await h.pool.query(
+        `SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`,
+      )
+    ).rows.map((r) => r.t as string);
+    expect(tables).toContain('cart_requests');
+    for (const t of tables)
+      expect(
+        (await h.pool.query(`SELECT 1 FROM "${t}" x WHERE x::text LIKE '%' || $1 || '%'`, [part]))
+          .rowCount,
+        t,
+      ).toBe(0);
+  };
+  it.each([
+    ['request_id', 'an access token', () => newToken('mcp').token],
+    ['request_id', 'a confirmation id', tgc],
+    ['request_id', 'a token inside a text', () => `retry-${newToken('eval').token}`],
+    ['request_id', 'a token inside a text that is too long', () => `${'r'.repeat(60)} ${tgc()}`],
+    // 40 characters fit, so a whole token is also too long, and part of one is all that could be stored
+    ['beneficiary', 'an access token', () => newToken('agent').token],
+    ['beneficiary', 'part of a confirmation id', () => tgc().slice(0, 40)],
+    [
+      'beneficiary',
+      'part of a token inside a text',
+      () => `for ${newToken('mcp').token}`.slice(0, 36),
+    ],
+  ])('%s: %s is VALIDATION', async (field, _what, make) => {
+    const u = await user();
+    const d = await dish(OPEN);
+    const value = make();
+    const secret = /tg(c|_[a-z]+)_([\w-]+)/.exec(value)![2]!.slice(0, 20);
+    const r = await mcp(u, { dish_id: d, [field]: value });
+    expect(r.body.error?.code).toBe('VALIDATION');
+    expect(r.text).toContain('must not contain a token or confirmation id');
+    expect(r.text).toContain(field);
+    expect(r.text).not.toContain(secret);
+    expect((await viewCart(h.pool, u.id)).cart.items).toEqual([]);
+    await nowhere(secret);
+  });
+  it('a token as an argument NAME is not repeated in the error either', async () => {
+    const { token } = newToken('mcp');
+    const r = await mcp(await user(), { dish_id: 'D0001', [token]: 1 });
+    expect(r.body.error?.code).toBe('VALIDATION');
+    expect(r.text).not.toContain(token.slice(7, 27));
+    await nowhere(token.slice(7, 27));
+  });
+  it('ordinary values are still accepted, words that only look similar too', async () => {
+    const u = await user();
+    const d = await dish(OPEN);
+    for (const [i, beneficiary] of ['Asha', 'tgif lunch', 'my token friend'].entries()) {
+      const r = await mcp(u, {
+        dish_id: d,
+        beneficiary,
+        request_id: `genie-${crypto.randomUUID()}`,
+      });
+      expect(r.body.error, beneficiary).toBeUndefined();
+      expect((await viewCart(h.pool, u.id)).cart.items).toHaveLength(i + 1);
+    }
+  });
+  it("the web cart panel's Remove: a token as beneficiary matches nothing and is kept nowhere", async () => {
+    const s = await call(h, 'POST', '/api/auth/signup', {
+      body: goodSignup({ email: 'cart-token@example.com' }),
+    });
+    const value = tgc().slice(0, 40);
+    const r = await call(h, 'POST', '/api/chat', {
+      body: { cart: { dish_id: 'D0001', beneficiary: value } },
+      cookie: sessionCookie(s)!,
+      csrf: s.json.csrf_token,
+      headers: { origin: 'https://app.example' },
+    });
+    expect(r.status).toBe(200);
+    expect(r.text).not.toContain(value.slice(4, 24));
+    await nowhere(value.slice(4, 24));
   });
 });
 
