@@ -50,8 +50,11 @@ const body = z
     message: z.string().trim().min(1).max(2000).optional(),
     /** the Approve button on the latest preview card */
     approve: z.boolean().optional(),
-    /** with `approve`: the preview the button was on. If it is not the latest one shown, nothing is approved. */
-    preview_id: z.uuid().optional(),
+    /**
+     * the preview card on the person's screen (null: none), with the Approve button and with typed words alike. If it is not the
+     * latest one of the conversation, nothing is approved.
+     */
+    preview_id: z.uuid().nullable().optional(),
     /** with `approve`: the extra confirmations the human ticked */
     acknowledge: z
       .array(z.enum(['over_budget', 'high_value']))
@@ -136,6 +139,11 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
   app.post('/', originCheck(config), cookieAuth(pool, { csrf: true }), async (c) => {
     const userId = c.get('userId');
     const req = parse(body, await readJson(c));
+    // a caller that names no preview can only mean a card that was there when it wrote, not one a running turn is about to make
+    const cardSeen =
+      req.preview_id === undefined && req.conversation_id
+        ? (await latestCard(pool, req.conversation_id))?.preview_id
+        : req.preview_id;
     const cartAction =
       req.cart ?? (!req.approve && isClearCart(req.message ?? '') ? 'clear' : undefined);
     // a cart action needs no model and costs nothing, so a person can always get out of a cart that is stuck
@@ -223,7 +231,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
                 messageId,
                 text: userText,
                 click: req.approve === true && req.message === undefined, // words, if any, are what counts
-                clickedPreview: req.preview_id,
+                seenPreview: cardSeen,
                 ack: req.acknowledge ?? [],
               });
 
@@ -392,7 +400,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
 
 /**
  * The only place an approval is created. It needs: the human's own message is a plain yes (or the Approve click on that very
- * card), and the latest card the conversation SHOWED is a preview that is still live. A bare "yes" also needs that nothing but
+ * card), and the latest card the conversation SHOWED is a preview that is still live and the one the person saw. A bare "yes" also needs that nothing but
  * approvals was said since the card: after other talk it may answer another question ("shall I add a lassi?"). Extra
  * confirmations (over budget, high value) are approved only if the human said so or ticked them.
  */
@@ -404,7 +412,8 @@ async function approveIfHumanSaidYes(
     messageId: number;
     text: string;
     click: boolean;
-    clickedPreview: string | undefined;
+    /** the preview the person had in front of them */
+    seenPreview: unknown;
     ack: string[];
   },
 ): Promise<void> {
@@ -412,9 +421,8 @@ async function approveIfHumanSaidYes(
   if (!card || card.kind !== 'preview') return;
   const p = await previewById(tx, a.userId, String(card.preview_id));
   if (!p?.live) return;
-  if (a.click) {
-    if (a.clickedPreview !== undefined && a.clickedPreview !== p.id) return;
-  } else {
+  if (a.seenPreview !== p.id) return;
+  if (!a.click) {
     const said = readApproval(a.text, p.total_inr);
     if (!said) return;
     if (said === 'yes') {

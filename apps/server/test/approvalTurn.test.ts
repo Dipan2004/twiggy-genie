@@ -5,15 +5,17 @@
 import { createLlm } from '@twiggy/llm';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isApproval } from '../src/genie/intent.ts';
+import { isApproval, isClearCart, parseLimit, readApproval } from '../src/genie/intent.ts';
 import { call, harness, stopServer, type Harness } from './helpers.ts';
 
 type Act = { tool: string; args: Record<string, unknown> } | { text: string } | { fail: true };
 interface Ctx {
   step: number;
   confirmation: string | null;
+  user: string;
+  seen: string;
 }
-let script: (c: Ctx) => Act | Act[] = () => ({ text: 'ok' });
+let script: (c: Ctx) => Act | Act[] | Promise<Act | Act[]> = () => ({ text: 'ok' });
 const model = new MockLanguageModelV4({
   doGenerate: (async (p: { prompt: { role: string }[] }) => {
     const seen = JSON.stringify(p.prompt);
@@ -22,7 +24,10 @@ const model = new MockLanguageModelV4({
       .filter((m) => m.role === 'tool').length;
     const confirmation =
       [...seen.matchAll(/confirmation_id\\?":\\?"([^"\\]+)/g)].at(-1)?.[1] ?? null;
-    const acts = [script({ step, confirmation })].flat();
+    const user = (
+      p.prompt.findLast((m) => m.role === 'user') as unknown as { content: { text: string }[] }
+    ).content[0]!.text;
+    const acts = [await script({ step, confirmation, user, seen })].flat();
     if (acts.some((a) => 'fail' in a)) throw new Error('model down');
     const tools = acts.some((a) => 'tool' in a);
     return {
@@ -180,6 +185,88 @@ describe('the words: a closed list, the whole message', () => {
       isApproval(s.repeat(2000) + 'x', 1);
     expect(performance.now() - t0).toBeLessThan(200);
   });
+
+  // from short to long: a pattern that doubles per repeat fails at a short length instead of hanging the run
+  it.each([
+    '1,',
+    '1, ',
+    '1 rs ',
+    '1 rs. ',
+    'rs 1 ',
+    'for 1 ',
+    '₹1,',
+    'yes, ',
+    'please do it ',
+    '. ',
+  ])('yes + %j over and over, at every length up to 120', (piece) => {
+    for (let len = 10; len <= 120; len++)
+      for (const end of [' x', '1', '']) {
+        const text = `yes ${piece.repeat(120)}`.slice(0, len - end.length) + end;
+        expect(text).toHaveLength(len);
+        const t0 = performance.now();
+        readApproval(text, 1);
+        expect(performance.now() - t0, `${len}: ${text}`).toBeLessThan(100);
+      }
+  });
+  it('every pair of words the readers know, repeated: 120 characters for approvals, 2000 for the others', () => {
+    const words =
+      "yes |ok |i |confirm |approve |order |it |this |now |please |do |place |the |and |for |1 |1,|1.|₹|rs |rs.|,| |.|over budget |high value |is fine |this is |no |limit |budget |under |not |between |to |-|per |remove |don't |spending |on this order |any |more |(|clear |cart |\n".split(
+        '|',
+      );
+    for (const a of words)
+      for (const b of words) {
+        const long = (a + b).repeat(2000);
+        for (const len of [30, 60, 120]) {
+          const t0 = performance.now();
+          readApproval(`yes ${long}`.slice(0, len - 2) + ' x', 1);
+          expect(performance.now() - t0, `${len}: ${a}${b}`).toBeLessThan(200);
+        }
+        const t0 = performance.now();
+        for (const head of ['', 'no limit ', 'clear cart ']) {
+          const text = (head + long).slice(0, 1998) + ' x';
+          parseLimit(text, { limited: true, asked: true, dishes: ['idli sambar', 'dosa'] });
+          isClearCart(text);
+        }
+        expect(performance.now() - t0, `2000: ${a}${b}`).toBeLessThan(1000);
+      }
+  });
+
+  it('a thousand amounts in one message do not hold up the server', () => {
+    const dishes = Array.from({ length: 500 }, (_, i) => `idli sambar ${i}`);
+    const t0 = performance.now();
+    parseLimit('₹1'.repeat(1000), { limited: true, asked: true, dishes });
+    expect(performance.now() - t0).toBeLessThan(250);
+  });
+
+  it.each(['yes 1,250', 'yes, ₹1,250.', 'yes 1,250 rs', 'yes for rs. 1,250, please'])(
+    'the total can still be written as %j',
+    (t) => expect(isApproval(t, 1250)).toBe(true),
+  );
+  it.each(['confirm order now', 'please do it', 'confirm it', 'approve this now', 'please do'])(
+    '%j is still a yes',
+    (t) => expect(isApproval(t)).toBe(true),
+  );
+});
+
+describe('a remark about the order is not an acceptance', () => {
+  it.each([
+    'yeah, this is over budget',
+    'ok this is high value',
+    'yes, it is over budget',
+    "ok it's a high value order",
+    'yeah, i know this is over budget',
+    'sure, that is over budget',
+  ])('%j does not approve', (t) => expect(readApproval(t)).toBeNull());
+  it.each([
+    'yes, over budget',
+    'yes, over budget is fine',
+    'yes, I accept this is over budget',
+    'yes, I accept this high value order',
+  ])('%j is a yes, but does not name the order', (t) => expect(readApproval(t)).toBe('yes'));
+  it.each([
+    'yes, place the order, over budget is fine',
+    'yes, place the order, I confirm it is over budget, I confirm it is a high value order',
+  ])('%j names the order', (t) => expect(readApproval(t)).toBe('order'));
 });
 
 describe('the lifetime: one message', () => {
@@ -267,6 +354,71 @@ describe('what the yes refers to', () => {
     const ok = await post(u, { approve: true, preview_id: now.id, conversation_id: old.conv });
     expect(ok.json.order).toBeTruthy();
     expect(await orders(u)).toBe(1);
+  });
+
+  it.each([true, false])(
+    'a yes sent while another preview is being made does not approve that unseen one (names its card: %s)',
+    async (named) => {
+      const u = await person();
+      const { conv, id } = await preview(u);
+      let started!: () => void;
+      let open!: () => void;
+      const running = new Promise<void>((r) => (started = r));
+      const gate = new Promise<void>((r) => (open = r));
+      script = async (c) => {
+        if (c.user !== 'five more') return place(c);
+        if (c.step === 0) {
+          started();
+          await gate;
+          return { tool: 'add_to_cart', args: { dish_id: dish, quantity: 5 } };
+        }
+        return c.step === 1 ? { tool: 'preview_order', args: {} } : { text: 'The new total.' };
+      };
+      const edit = post(u, { message: 'five more', conversation_id: conv });
+      await running;
+      const yes = post(u, {
+        message: 'yes, place the order',
+        conversation_id: conv,
+        ...(named && { preview_id: id }),
+      });
+      await new Promise((r) => setTimeout(r, 300)); // it now waits for the first turn
+      open();
+      expect((await edit).json.card).toBeTruthy();
+      expect((await yes).json.trace[0]).toMatchObject(refused);
+      expect(await orders(u)).toBe(0);
+    },
+  );
+
+  it('typed words from an old page approve nothing: it shows an older card, or none', async () => {
+    const u = await person();
+    const old = await preview(u);
+    const now = await preview(u, old.conv, false);
+    script = place;
+    const yes = { message: 'yes, place the order', conversation_id: old.conv };
+    for (const preview_id of [old.id, null])
+      expect((await post(u, { ...yes, preview_id })).json.trace[0]).toMatchObject(refused);
+    expect(await orders(u)).toBe(0);
+    expect((await post(u, { ...yes, preview_id: now.id })).json.order).toBeTruthy();
+    expect(await orders(u)).toBe(1);
+  });
+
+  it('a refusal offers words that work, after other talk too', async () => {
+    const u = await person();
+    const { conv } = await preview(u);
+    script = talk;
+    await post(u, { message: 'that is a lot of money', conversation_id: conv });
+    let told = '';
+    script = (c) => {
+      told = c.seen;
+      return place(c);
+    };
+    await post(u, { message: 'yes', conversation_id: conv });
+    const message = /The user has not approved.*?"\}/.exec(told.replaceAll('\\', ''))![0];
+    const offered = [...message.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+    expect(offered).toHaveLength(3);
+    for (const words of offered) expect(readApproval(words), words).toBe('order');
+    script = place;
+    expect((await post(u, { message: offered[0], conversation_id: conv })).json.order).toBeTruthy();
   });
 
   it('a click sent with words does not outvote the words', async () => {

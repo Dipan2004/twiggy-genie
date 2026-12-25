@@ -229,15 +229,22 @@ export function Chat({ user }: { user: Profile }) {
     }
   }
 
+  const lastPreview = rows.findLast((r) => r.role === 'card' && r.card.kind === 'preview');
+  const onScreen =
+    lastPreview?.role === 'card' && lastPreview.card.kind === 'preview'
+      ? lastPreview.card.preview_id
+      : null;
+  /** what the person typed, with the preview they were looking at: a yes cannot mean one they have not seen */
+  const say = (text: string) => turn({ message: text, preview_id: onScreen }, text);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = e.currentTarget;
     const text = String(new FormData(f).get('message') ?? '').trim();
     if (!text || busy || boot !== 'ok') return; // not before the history has loaded, or it would overwrite this message
     f.reset();
-    void turn({ message: text }, text);
+    void say(text);
   };
-  const ask = (m: string) => !busy && boot === 'ok' && void turn({ message: m }, m);
+  const ask = (m: string) => !busy && boot === 'ok' && void say(m);
   const panel = {
     cart,
     error: cartErr,
@@ -250,9 +257,6 @@ export function Chat({ user }: { user: Profile }) {
       ),
     onClear: () => void turn({ cart: 'clear' }, 'Clear my cart.'),
   };
-  const lastPreview = [...rows]
-    .reverse()
-    .find((r) => r.role === 'card' && r.card.kind === 'preview');
   const count = cart?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
 
   if (boot === 'failed')
