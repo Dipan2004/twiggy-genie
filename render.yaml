@@ -1,0 +1,29 @@
+# Render Blueprint: one free web service runs the API, /mcp and the built web app. The database is Neon (not Render).
+# Steps, variables and checks: docs/DEPLOYMENT.md. The Node version comes from .node-version (Render's own default is newer and untested).
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: node
+    plan: free
+    region: singapore # cannot be changed later; create the Neon project in the same region
+    branch: main
+    autoDeployTrigger: 'off' # deploy by hand, so a push never restarts the service while someone is using it
+    # --prod=false: typescript and vite are devDependencies and the build needs them
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false && pnpm build
+    startCommand: node apps/server/dist/main.js
+    healthCheckPath: /healthz # never touches the database
+    envVars:
+      - key: DATABASE_URL # Neon POOLED connection string (host contains "-pooler")
+        sync: false
+      - key: SARVAM_API_KEY # without it only the web chat is unavailable (503)
+        sync: false
+      - key: LLM_CHAIN
+        value: sarvam-v2:sarvam-105b
+      - key: LLM_MAX_OUTPUT_TOKENS
+        value: '4096'
+      - key: DB_DRIVER
+        value: pg
+      - key: TRUST_PROXY # Render only appends to X-Forwarded-For (A36)
+        value: cloudflare
+      - key: HASH_MAX_INFLIGHT # small CPU share: fewer password hashes at once (A34)
+        value: '2'

@@ -1,4 +1,6 @@
 /** Node entry. Not used on serverless hosts, which import `createApp` and expose `app.fetch`. */
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { closePool, getPool } from '@twiggy/db';
 import { createLlm, llmConfigFromEnv, type Llm } from '@twiggy/llm';
@@ -16,7 +18,11 @@ try {
 } catch (e) {
   logger.warn({ reason: (e as Error).message }, 'LLM_CHAIN not usable: /api/chat will answer 503');
 }
-const app = createApp({ pool: await getPool(), config: loadServerConfig(), logger, llm });
+// apps/server/dist -> apps/web/dist: one process serves the API, /mcp and the web app.
+const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
+const webRoot = existsSync(`${webDist}/index.html`) ? webDist : undefined;
+if (!webRoot) logger.warn('apps/web/dist is not built: serving the API only (run pnpm build)');
+const app = createApp({ pool: await getPool(), config: loadServerConfig(), logger, llm, webRoot });
 const server = serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }, (i) =>
   logger.info({ port: i.port }, 'listening'),
 );

@@ -28,7 +28,7 @@ Evidence tags used below: **[R]** executed this session; **[D]** measured on the
 ## 2. Final stack (decided; do not re-debate)
 | Concern | Decision | Why |
 |---|---|---|
-| Language/runtime | TypeScript, Node 22+, ESM, pnpm | AI SDK 7 needs Node 22+ [V] |
+| Language/runtime | TypeScript, Node >=24.7 <25 (was 22+; T18), ESM, pnpm | AI SDK 7 needs Node 22+ [V]; password hashing needs `node:crypto.argon2` (24.7+) |
 | HTTP framework | **Hono** (Web-standard Request/Response) | Same app runs on Vercel functions and on a plain Node server; no host lock-in |
 | MCP | Official `@modelcontextprotocol/sdk` in **stateless** Streamable-HTTP mode, pinned. If the web-standard transport does not work within a **90-minute time-box**, use the SDK's Node transport behind `@hono/node-server` and deploy to the Node fallback host. Last resort: a hand-written minimal JSON-RPC handler (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`) so the legacy era works regardless | Spike S1 decides; do not exceed the time-box |
 | DB | Postgres (Neon free). **Plain SQL migrations**, `db/migrations/0001_init.sql` = `schema.sql` verbatim. **No ORM.** Typed via Zod at the boundaries | `schema.sql` is already validated [R]; an ORM schema would drift from it |

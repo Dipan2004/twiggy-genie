@@ -2,6 +2,7 @@ import { isDbTimeout, type Pool } from '@twiggy/db';
 import type { Llm } from '@twiggy/llm';
 import { Hono } from 'hono';
 import type { Logger } from 'pino';
+import { serveWeb } from './web.js';
 import { createHasher, type Hasher } from './auth/hasher.js';
 import { allow, cleanup } from './auth/store.js';
 import type { ToolHandlers } from './mcp/registry.js';
@@ -28,6 +29,8 @@ export interface AppDeps {
   llm?: Llm;
   /** How the Genie reaches /mcp (default: real fetch to GENIE_MCP_URL). Tests route it into this app. */
   mcpFetch?: typeof fetch;
+  /** Folder of the built web app (apps/web/dist). Absent = API only (tests, and dev, where Vite serves the web app). */
+  webRoot?: string;
 }
 
 /**
@@ -45,6 +48,7 @@ export function createApp({
   handlers,
   llm,
   mcpFetch,
+  webRoot,
 }: AppDeps): App {
   const app = new Hono();
   let lastCleanupAttempt = 0;
@@ -89,6 +93,8 @@ export function createApp({
   app.route('/api/web', webRoutes(pool, config));
   app.route('/api/cart', cartRoutes(pool));
   app.route('/api/orders', orderRoutes({ pool, simSpeedup: config.simSpeedup }));
+
+  if (webRoot) serveWeb(app, webRoot); // last: every route above wins
 
   app.notFound((c) => c.json(errorBody('NOT_FOUND', 'No such route'), 404));
   app.onError((err, c) => {

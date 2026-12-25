@@ -99,8 +99,10 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 export function loadServerConfig(
   env: Record<string, string | undefined> = process.env,
 ): ServerConfig {
-  const appOrigin = env.APP_ORIGIN?.trim() ? originOf(env.APP_ORIGIN.trim()) : null;
-  if (env.APP_ORIGIN?.trim() && !appOrigin) throw new Error('APP_ORIGIN must be an http(s) URL');
+  // Render sets RENDER_EXTERNAL_URL to the service's public URL; APP_ORIGIN wins (e.g. a custom domain).
+  const publicUrl = env.APP_ORIGIN?.trim() || env.RENDER_EXTERNAL_URL?.trim();
+  const appOrigin = publicUrl ? originOf(publicUrl) : null;
+  if (publicUrl && !appOrigin) throw new Error('APP_ORIGIN must be an http(s) URL');
   const origins = (env.ALLOWED_ORIGINS ?? '')
     .split(',')
     .map((s) => s.trim())
