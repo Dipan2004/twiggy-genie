@@ -24,6 +24,27 @@ export interface CardRow {
 export const isCardRow = (c: unknown): c is CardRow =>
   !!c && typeof c === 'object' && !Array.isArray(c) && (c as { genie?: unknown }).genie === 'card';
 
+/**
+ * A server-written row (T13): this turn is finished, and this was its answer. It is not a card, and `loadMessages` leaves it out,
+ * so neither the model nor the page ever sees it.
+ */
+export interface FinishedTurn {
+  genie: 'turn';
+  client_message_id: string;
+  body_sha256: string;
+  /** what the browser was sent */
+  reply: { conversation_id: string; [k: string]: unknown };
+}
+/** The finished turn of this user's message, in whichever of their conversations it ran. */
+export async function finishedTurn(db: Db, userId: string, clientMessageId: string): Promise<FinishedTurn | null> {
+  const { rows } = await db.query<{ content: FinishedTurn }>(
+    `SELECT m.content FROM messages m JOIN conversations c ON c.id = m.conversation_id
+     WHERE c.user_id = $1 AND m.content ->> 'genie' = 'turn' AND m.content ->> 'client_message_id' = $2 LIMIT 1`,
+    [userId, clientMessageId],
+  );
+  return rows[0]?.content ?? null;
+}
+
 export async function createConversation(db: Db, userId: string): Promise<string> {
   const { rows } = await db.query<{ id: string }>(
     'INSERT INTO conversations (user_id) VALUES ($1) RETURNING id',
@@ -51,7 +72,8 @@ export async function appendMessage(
 export async function loadMessages(db: Db, conversationId: string, limit = 60): Promise<StoredMessage[]> {
   const { rows } = await db.query<{ id: string; role: StoredMessage['role']; content: unknown }>(
     `SELECT id, role, content FROM (
-       SELECT id, role, content FROM messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT $2
+       SELECT id, role, content FROM messages
+       WHERE conversation_id = $1 AND NOT content @> '{"genie":"turn"}' ORDER BY id DESC LIMIT $2
      ) m ORDER BY id`,
     [conversationId, limit],
   );
@@ -87,19 +109,27 @@ export async function latestCard(db: Db, conversationId: string): Promise<(CardR
   return rows[0] ? { ...rows[0].content, message_id: Number(rows[0].id) } : null;
 }
 
+export interface TurnLocks {
+  /** the user and the browser's id for the message: a repeat of it waits here for the first one, even with no conversation yet */
+  message?: string | undefined;
+  /** absent for a first message: its conversation is created inside this transaction, so nobody else can know it */
+  conversation?: string | undefined;
+}
 /**
- * One chat turn at a time per conversation. The transaction exists to hold `pg_advisory_xact_lock` for the whole turn
- * (HANDOFF §8); it runs under timeouts sized for an LLM turn, not the 15 s defaults meant for cart transactions.
+ * One chat turn at a time per conversation, and per message. The transaction exists to hold `pg_advisory_xact_lock` for the whole
+ * turn (HANDOFF §8). Always message first, then conversation, at most one of each: turns cannot deadlock. It runs under timeouts sized for an LLM turn, not the 15 s defaults meant for cart transactions.
  */
 export function withConversationTurn<T>(
   pool: Pool,
-  conversationId: string,
+  locks: TurnLocks,
   turnTimeoutMs: number,
   fn: (tx: Tx) => Promise<T>,
 ): Promise<T> {
   return withTx(
     async (tx) => {
-      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`genie:${conversationId}`]);
+      const keys = [locks.message && `genie-message:${locks.message}`, locks.conversation && `genie:${locks.conversation}`];
+      for (const key of keys)
+        if (key) await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [key]);
       return fn(tx);
     },
     {

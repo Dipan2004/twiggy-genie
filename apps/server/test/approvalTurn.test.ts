@@ -60,9 +60,11 @@ const llm = createLlm({
 });
 
 let h: Harness;
+let hv: Harness; // HIGH_VALUE_THRESHOLD_INR=100: every order is high value
 let dish: string;
 beforeAll(async () => {
   h = await harness({}, undefined, { llm });
+  hv = await harness({ HIGH_VALUE_THRESHOLD_INR: '100' }, undefined, { llm });
   dish = (
     await h.pool.query(
       `SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
@@ -72,6 +74,7 @@ beforeAll(async () => {
 }, 300_000);
 afterAll(async () => {
   await h?.stop();
+  await hv?.stop();
   await stopServer();
 });
 
@@ -81,8 +84,8 @@ interface U {
   sid: string;
   csrf: string;
 }
-const person = async (): Promise<U> => {
-  const r = await call(h, 'POST', '/api/auth/signup', {
+const person = async (x = h, budget_inr = 5000): Promise<U> => {
+  const r = await call(x, 'POST', '/api/auth/signup', {
     body: {
       email: `turn${++n}@example.com`,
       password: 'correct horse battery',
@@ -90,7 +93,7 @@ const person = async (): Promise<U> => {
       city: 'Bengaluru',
       diet: 'nonveg',
       allergens: [],
-      budget_inr: 5000,
+      budget_inr,
     },
   });
   expect(r.status, r.text).toBe(201);
@@ -100,15 +103,15 @@ const person = async (): Promise<U> => {
     csrf: r.json.csrf_token,
   };
 };
-const post = (u: U, body: Record<string, unknown>) =>
-  call(h, 'POST', '/api/chat', {
+const post = (u: U, body: Record<string, unknown>, x = h) =>
+  call(x, 'POST', '/api/chat', {
     cookie: u.sid,
     csrf: u.csrf,
     headers: { origin: 'https://app.example' },
     body,
   });
-const orders = async (u: U) =>
-  (await h.pool.query('SELECT count(*)::int AS n FROM orders WHERE user_id = $1', [u.id])).rows[0]
+const orders = async (u: U, x = h) =>
+  (await x.pool.query('SELECT count(*)::int AS n FROM orders WHERE user_id = $1', [u.id])).rows[0]
     .n as number;
 const live = async (conv: string) =>
   (
@@ -320,6 +323,66 @@ describe('the lifetime: one message', () => {
     script = (c) => (c.step === 0 ? [place(c), place(c)] : { text: 'Done.' });
     await post(u, { message: 'yes, order it now', conversation_id: conv });
     expect(await orders(u)).toBe(1);
+  });
+});
+
+describe('"over budget" and "high value" are part of a yes only when the preview asks for them', () => {
+  /** a shown preview that needs exactly `needs` */
+  const shown = async (needs: 'over budget' | 'high value' | null) => {
+    const x = needs === 'high value' ? hv : h;
+    const u = await person(x, needs === 'over budget' ? 100 : 5000);
+    script = (c) =>
+      [
+        { tool: 'add_to_cart', args: { dish_id: dish } },
+        { tool: 'preview_order', args: {} },
+        { text: 'Here is the preview.' },
+      ][c.step]!;
+    const message = needs === 'over budget' ? 'add it, my budget for this is 600' : 'add it';
+    const r = await post(u, { message }, x);
+    expect(r.json.card, r.text).toMatchObject({
+      needs_over_budget_ack: needs === 'over budget',
+      needs_high_value_ack: needs === 'high value',
+    });
+    script = place;
+    const say = (text: string) =>
+      post(u, { message: text, conversation_id: r.json.conversation_id }, x);
+    return { say, placed: () => orders(u, x) };
+  };
+  const said = (words: string) => [
+    `yeah, ${words}`,
+    `yes, ${words}`,
+    `yes, ${words.replace(' ', '  ')} is fine`,
+    `yes, place the order, ${words} is fine`,
+  ];
+  const PAIR = [
+    ['over budget', 'high value'],
+    ['high value', 'over budget'],
+  ] as const;
+
+  it.each(PAIR)('not needed: %j places nothing, and a bare yes after it neither', async (words) => {
+    const { say, placed } = await shown(null);
+    for (const text of [...said(words), 'yes'])
+      expect((await say(text)).json.trace[0], text).toMatchObject(refused);
+    expect(await placed()).toBe(0);
+    expect((await say('yes, place the order')).json.order).toBeTruthy();
+    expect(await placed()).toBe(1);
+  });
+
+  it.each(PAIR)('%j needed: naming %j, or both, places nothing', async (needs, wrong) => {
+    const { say, placed } = await shown(needs);
+    for (const text of [...said(wrong), `yes, ${needs}, ${wrong}`])
+      expect((await say(text)).json.trace[0], text).toMatchObject(refused);
+    expect(await placed()).toBe(0);
+  });
+
+  it.each(PAIR)('%j needed and said: exactly one order', async (needs) => {
+    for (const text of said(needs)) {
+      const { say, placed } = await shown(needs);
+      expect((await say('yes')).json.trace[0]).toMatchObject(refused);
+      expect((await say(text)).json.order, text).toBeTruthy();
+      await say(text);
+      expect(await placed(), text).toBe(1);
+    }
   });
 });
 

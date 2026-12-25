@@ -269,6 +269,7 @@ describe('chat', () => {
       message: 'dosa please',
       conversation_id: 'c1',
       preview_id: null,
+      client_message_id: expect.any(String),
     });
     expect(screen.getByText(/Searched restaurants · Prepared an order preview/)).toBeTruthy();
     // catalogue text is text, never markup
@@ -311,6 +312,7 @@ describe('chat', () => {
       preview_id: 'p1',
       acknowledge: [],
       conversation_id: 'c1',
+      client_message_id: expect.any(String),
     });
     expect((await screen.findByTestId('status')).textContent).toBe('Placed');
     expect(JSON.stringify(calls.map((c) => c.body))).not.toMatch(/tgc_|confirmation/);
@@ -409,11 +411,88 @@ describe('chat', () => {
     await screen.findByText('Hi there');
     expect(document.querySelectorAll('.msg.user')).toHaveLength(1); // Retry adds no second echo
     const posts = calls.filter((c) => c.key === 'POST /api/chat');
+    const client_message_id = posts[0]!.body!.client_message_id;
+    expect(client_message_id).toMatch(/^[0-9a-f-]{36}$/);
     expect(posts.map((p) => p.body)).toEqual([
-      { message: 'hello genie', preview_id: null },
-      { message: 'hello genie', preview_id: null },
+      { message: 'hello genie', preview_id: null, client_message_id },
+      { message: 'hello genie', preview_id: null, client_message_id },
     ]);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  /** the connection drops after a tool ran; then the page asks the history about the message it sent */
+  const drop = async (finished: boolean) => {
+    signedIn();
+    render(<App />);
+    await screen.findByLabelText('Conversation');
+    const asked: (string | null)[] = [];
+    const plain = globalThis.fetch;
+    vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
+      if (url.startsWith('/api/chat/history')) {
+        // Retry is not offered while the answer may still be there
+        expect(screen.queryByText('Retry')).toBeNull();
+        asked.push(new URL(url, 'https://x').searchParams.get('client_message_id'));
+      }
+      return plain(url, init);
+    });
+    routes['POST /api/chat'] = () => sse(['tool', { tool: 'add_to_cart', ok: true }]);
+    routes['GET /api/chat/history'] = () =>
+      json({
+        conversation_id: finished ? 'c7' : null,
+        live_preview: finished ? 'p1' : null,
+        turn_finished: finished,
+        messages: finished
+          ? [
+              { role: 'user', text: 'one dosa' },
+              { role: 'assistant', text: 'Added one dosa.' },
+              { role: 'card', card: preview },
+            ]
+          : [],
+      });
+    await type(screen.getByLabelText('Message'), 'one dosa');
+    return asked;
+  };
+  const sentIds = () =>
+    calls.filter((c) => c.key === 'POST /api/chat').map((c) => c.body!.client_message_id);
+
+  it('a dropped connection whose turn finished: the saved answer is shown, live card included, and there is no Retry', async () => {
+    const asked = await drop(true);
+    await screen.findByText('Added one dosa.');
+    await screen.findByText('Approve and place order');
+    expect(asked).toEqual(sentIds());
+    expect(screen.queryByText('Retry')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.querySelectorAll('.msg.user')).toHaveLength(1);
+    // the next message is a new one, in the conversation the server named
+    routes['POST /api/chat'] = () => json({ error: { code: 'BUSY', message: 'busy' } }, 503);
+    await type(screen.getByLabelText('Message'), 'one dosa');
+    await waitFor(() => expect(sentIds()).toHaveLength(2));
+    expect(new Set(sentIds()).size).toBe(2);
+    expect(calls.filter((c) => c.key === 'POST /api/chat').at(-1)?.body?.conversation_id).toBe(
+      'c7',
+    );
+  });
+
+  it('a dropped connection whose turn did not finish: Retry comes after the history was asked, with the same id', async () => {
+    const asked = await drop(false);
+    fireEvent.click(await screen.findByText('Retry'));
+    await waitFor(() => expect(sentIds()).toHaveLength(2));
+    expect(sentIds()[1]).toBe(sentIds()[0]);
+    expect(asked[0]).toBe(sentIds()[0]);
+    expect(document.querySelectorAll('.msg.user')).toHaveLength(1);
+  });
+
+  it('no connection at all: the history cannot be asked either, and Retry is offered', async () => {
+    signedIn();
+    render(<App />);
+    await screen.findByLabelText('Conversation');
+    const down = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    routes['POST /api/chat'] = down;
+    routes['GET /api/chat/history'] = down;
+    await type(screen.getByLabelText('Message'), 'one dosa');
+    expect(await screen.findByText('Retry')).toBeTruthy();
   });
 
   it('the cart panel shows the server cart, including a blocked line and its reason, and refreshes after each turn', async () => {
@@ -556,6 +635,7 @@ describe('cart panel actions', () => {
     expect(lastBody()).toEqual({
       cart: { dish_id: 'D2', beneficiary: 'self' },
       conversation_id: 'c1',
+      client_message_id: expect.any(String),
     });
     await waitFor(() => expect(screen.queryByLabelText('Remove Lemon Rice from cart')).toBeNull());
     await waitFor(() => expect(screen.queryByText('Approve and place order')).toBeNull());
@@ -566,7 +646,11 @@ describe('cart panel actions', () => {
     };
     fireEvent.click(screen.getByText('Clear cart'));
     await screen.findByText('Your cart is empty');
-    expect(lastBody()).toEqual({ cart: 'clear', conversation_id: 'c1' });
+    expect(lastBody()).toEqual({
+      cart: 'clear',
+      conversation_id: 'c1',
+      client_message_id: expect.any(String),
+    });
     expect(screen.queryByText('Clear cart')).toBeNull();
   });
 
