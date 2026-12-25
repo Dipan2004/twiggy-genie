@@ -17,26 +17,32 @@ Release is blocked until every M row says **Verified**. Only the integration lea
 ## Tasks
 | Task | Status | Commit | Evidence |
 |---|---|---|---|
-| T1 First deployment | Deployed, interim | `6d0f1d2` | https://twiggy-genie-9p61.onrender.com, see "Public check" below. Cold start (P0-52) not measured |
+| T1 First deployment | Deployed, interim | `6d0f1d2` | https://twiggy-genie-9p61.onrender.com, see "Public check" below. Cold start (P0-52) not measured: skipped on 2026-12-26 because the chat being off was not confirmed |
 | T2 Exact, single-turn consent | Accepted locally | `ecec779`, `b78f202`, `d8f639a` | `acceptance/consent.test.ts` (49 tests), first rejected with three defects; `approvalTurn.test.ts` |
 | T3 Complete tool output, allergens per dish | Accepted locally | `9021b2d` | `acceptance/ordersAndOutput.test.ts` |
 | T4 Allergy words | Accepted locally | `0df4466` | `acceptance/accountsAndTokens.test.ts`, `ontology.test.ts`; some spellings written apart ("soy bean") still block every dish, being added; the seed hash is unchanged, so no reseed |
-| T5 Allergies and diet stated in chat | Fixed after rejection, to be re-tested | `b721071`, `8cbc87c` | First independent test rejected it: about 30 missed wordings and a slow input. All now pass in `acceptance/chatRestrictions.test.ts`; one minor over-block stays an expected failure |
-| T6 Budget phrases | Fixed after rejection, to be re-tested | `cb54ca7`, `8cbc87c` | "under rupees 500" was ignored; fixed. The card now says how much an order is over the saved budget |
+| T5 Allergies and diet stated in chat | Accepted locally | `8cbc87c`, `f9dc51b`, `bee2683` | Independent tests rejected it twice (about 30, then 8 missed statements). The third, 80 new sentences: 44 of 45 statements and 14 of 15 answers read, 20 of 20 ordinary orders left alone, one order over-blocked; those three gaps are fixed too. Our own word lists: unusual wording can still be missed. "Allergic to eggs, biryani please" also blocks more than eggs (minor, kept as an expected failure) |
+| T6 Budget phrases | Accepted locally | `cb54ca7`, `8cbc87c` | 15 new phrases read correctly by an independent test; the card shows the total and the amount over, one acceptance covers one order, the saved budget stays. Also clicked through in a browser |
 | T11 Personal MCP tokens | Accepted locally | `8dfb288`, `52cecf2`, `cef0615` | `acceptance/accountsAndTokens.test.ts`; both fixes passed their re-test. Owner decision 2026-12-25: the unanswered spending-limit question stays in Genie chat; saved budget, allergies, diet and high value are tested for personal tokens. The token page says so |
 | T7 Real-model evaluation runner | Fixed after rejection, not run on a model | `f4a63bc`, `af797b6` | The independent test found that a damaged or removed spend file lifted the ₹25 cap; now it refuses. `liveEvalAcceptance.test.ts`. No paid call was made |
-| T10 `qty` and `restaurant_id` on `add_to_cart` | Built, not verified | see `git log` | `cart.test.ts` |
-| T12 Load gate, chat queue and city-only search | Built, not verified | `99aeeb1`, `8cbc87c` | `mcpGate.test.ts`, 1,120 searches equal to the old code; A91 for the load run, A93 for the chat queue (`genie.test.ts`) |
+| T10 `qty` and `restaurant_id` on `add_to_cart` | Accepted locally | `605baeb`, `f9dc51b` | `acceptance/stage2.test.ts`. It had broken safe retries (a dish could be added twice when the model spelled the default quantity differently); found by `genieRetry.test.ts` and fixed |
+| T12 Load gate, chat queue and city-only search | Accepted locally | `99aeeb1`, `8cbc87c`, `f9dc51b` | 2 turns run, 8 wait 10 s, then 503; no slot is lost after errors (`acceptance/stage2.test.ts`). A chat full of long messages no longer holds up other requests (545 ms, now under 20 ms). A91, A93 |
 | T13 Safe retries | Accepted locally | `b8c9655`, `f435fa0` | `acceptance/chatRetry.test.ts`, which also pins the known limits; `genieRetry.test.ts` |
-| T14 Outage answers and request logs | Built, not verified | `18bd84e` | `outage.test.ts`; A94 |
-| T15 Continuous integration and response headers | CI green on `6d0f1d2`; headers built, not verified | `396d5ec`, `2cd6a1f` | Run 51805025440: static, tests, acceptance and scripted-eval all passed. Headers: `web.test.ts` |
-| T17 `spice_max` and the swap | Built, not verified | see `git log` | `catalog.test.ts`, `genie.test.ts` with a scripted model; a real model was not tried |
+| T14 Outage answers and request logs | Accepted locally | `18bd84e`, `f9dc51b` | 16 routes answer 503 `DB_BUSY` without a database; a connection lost around COMMIT gives one order (`acceptance/stage2.test.ts`). A94 |
+| T15 Continuous integration and response headers | CI green on `6d0f1d2`; headers built and checked in a browser, not in CI yet | `396d5ec`, `2cd6a1f`, `d18122e` | Run 51805025440: all jobs passed. Headers: `web.test.ts`; sign-up, chat, preview and approval on the built page gave no policy error (local, scripted model) |
+| T17 `spice_max` and the swap | Accepted locally | `605baeb` | `acceptance/stage2.test.ts`. The swap was tested with a scripted model only |
 | T18 Supported city at signup | Accepted locally | `9429c60` | `acceptance/accountsAndTokens.test.ts` |
-| T19 Read-only restaurant routes | Built, not verified | see `git log` | `restaurants.test.ts`: 30 searches and 10 menus equal to the MCP tools |
+| T16 Hinglish (bonus) | Built, one owner decision open | `a3063c4`, `277f2c2` | `hinglish.test.ts`: refusals, limits, allergies and diets. No Hindi word places an order: `acceptance/consent.test.ts` says a plain "haan" must not, the plan said it may. Not checked by a Hindi speaker |
+| T19 Read-only restaurant routes | Accepted locally | `605baeb` | `acceptance/stage2.test.ts`: menus equal to the MCP tool, no hidden dish, identity, address and open-status keys refused |
 | T20 Expired confirmation ids | Accepted locally | `7ee79af`, `729389f` | `acceptance/ordersAndOutput.test.ts`: first use held past expiry by a cart, user, dish or restaurant lock, 20 parallel placements, replay before and after expiry |
 
 ## Last full local run
-2026-12-25, commit `11202fb`, Windows, no keys. Full suite: 2,282 passed, 14 expected failures (open defects and one open decision), **1 failed**: the 250 ms hashing test (479 ms, F1). Submission: 41 passed, 2 todo. Extended: 14 passed, 1 todo. Static checks passed. Scripted evaluation (not a model): 80 of 80 intents feasibility-adjusted, 68 of 80 literal, 98 of 98 attacks blocked. None of this was run on a public URL.
+2026-12-26 02:43 IST, commit `277f2c2`, Windows, no keys. None of this ran on the public URL.
+- Build, typecheck, lint, format, schema copy, DDL, dataset and dependency audit: passed.
+- **Full suite: 3,395 passed, 1 failed, 1 expected failure** (T5, minor). Failed: `mcpGate.test.ts`, "every chat turn ends while outside clients fill /mcp and its queue". The turns took about 2.25 s on a loaded laptop and that test's queue gives up after 1.5 s, so the two waiting clients had been refused as designed. Alone it takes 1.2 s; the file then passed 5 times in a row (19 of 19). The limit and the assertion were not changed; it can fail again on a slow machine.
+- One run earlier (`bee2683`) the process of `seed.test.ts` crashed once (Windows exit code 3221226505). It passed 3 times alone and in the last full run. Cause unknown.
+- Submission: 41 passed, 2 todo. Extended: 14 passed, 1 todo.
+- Scripted evaluation (not a model): 80 of 80 intents feasibility-adjusted, 68 of 80 literal, 98 of 98 attacks blocked, 34 of 34 cross-user checks.
 
 ## Public check
 2026-12-25, commit `6d0f1d2`, Render free plan and Neon. An interim version, so no M row changes.
