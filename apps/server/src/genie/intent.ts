@@ -4,21 +4,31 @@
  * anything else ("ok make it two", "yes and add a lassi") has a word that does not, so it is not an approval.
  */
 const YES =
-  "yes|yeah|yep|yup|sure|ok|okay|(?:i )?confirm|confirmed|(?:i )?approve|approved|go ahead|do it|please do|looks good|that(?:'s| is) fine|" +
-  '(?:order|confirm|approve) (?:it|this|that)(?: now)?|order now';
+  '(?:order|confirm|approve) (?:it|this|that)(?: now)?|order now|' +
+  "yes|yeah|yep|yup|sure|ok|okay|(?:i )?confirm|confirmed|(?:i )?approve|approved|go ahead|do it|please do(?! it)|looks good|that(?:'s| is) fine";
 /** names the order itself, so it cannot be the answer to some other question */
 const ORDER =
-  '(?:place it|place order|(?:place|confirm|approve) (?:the|this|my) order)(?: now)?|confirm order';
-const TOTAL = '(?:for )?(?:₹|rs\\.?|inr)? ?\\d[\\d,]*(?: ?(?:rupees|rs|inr)\\b)?';
-const PLAIN_YES = new RegExp(`^(?:(?:and )?(?:${YES}|${ORDER}|${TOTAL}|please)(?:[ ,.!]+|$))+$`);
+  '(?:place it|place order|(?:place|confirm|approve) (?:the|this|my) order)(?: now)?|confirm order(?: now)?';
+/** ends on a digit: the comma after it separates */
+const TOTAL = '(?:for )?(?:(?:₹|rs\\.?|inr) ?)?\\d+(?:,\\d+)*(?: ?(?:rupees|rs|inr)\\b)?';
+/**
+ * One phrase after another, longer phrases first. `(?=(...))\1` never reads a phrase a second way once it is read, so a hostile
+ * message ("1,1,1,... x") takes no longer than a plain one.
+ */
+const PLAIN_YES = new RegExp(
+  `^(?:(?=((?:and )?(?:${ORDER}|${TOTAL}|${YES}|please)(?:[ ,.!]+|$)))\\1)+$`,
+);
 const HAS_YES = new RegExp(`\\b(?:${YES}|${ORDER})\\b`);
 const HAS_ORDER = new RegExp(`\\b(?:${ORDER})\\b`);
-/** "over budget is fine", "I accept this high value order": goes with a yes, and is not one */
+/**
+ * "over budget is fine", "I accept this high value order": goes with a yes, and is not one. "This is over budget" is a remark,
+ * unless "I accept" or "I confirm" comes first.
+ */
 const ACK =
-  /\b(?:i (?:accept|confirm|know) )?(?:(?:it is|it's|this is) )?(?:(?:the|this|a) )?(?:over[ -]?budget|high[ -]?value)(?: order)?(?: is (?:fine|ok|okay))?\b/g;
+  /\b(?:i (?:accept|confirm) (?:(?:it is|it's|this is) )?)?(?:(?:the|this|a) )?(?:over[ -]?budget|high[ -]?value)(?: order)?(?: is (?:fine|ok|okay))?\b/g;
 
 /**
- * null: not an approval. 'order': it names the order (or what is special about it). 'yes': a bare yes, which only means the
+ * null: not an approval. 'order': it names the order. 'yes': a bare yes, with or without "over budget is fine", which only means the
  * preview when nothing else was talked about since. `total`: the previewed total, the one number an approval may repeat.
  */
 export function readApproval(text: string, total?: number): 'yes' | 'order' | null {
@@ -27,7 +37,7 @@ export function readApproval(text: string, total?: number): 'yes' | 'order' | nu
   const rest = said.replace(ACK, ',').replace(/^[ ,.!]+/, '');
   if (!PLAIN_YES.test(rest) || !HAS_YES.test(rest)) return null;
   if (![...numbersIn(rest)].every((n) => n === total)) return null;
-  return HAS_ORDER.test(rest) || said.search(ACK) >= 0 ? 'order' : 'yes';
+  return HAS_ORDER.test(rest) ? 'order' : 'yes';
 }
 export const isApproval = (text: string, total?: number): boolean =>
   readApproval(text, total) !== null;
@@ -144,10 +154,11 @@ const isDishPrice = (left: string, right: string, dishes: readonly string[]): bo
   if (OWN_MONEY.test(left)) return false;
   // "Idli Sambar ₹286", "2 Idli Sambar (Regular) - ₹286": the words right before it are a dish of the catalogue
   const before = left.replace(/\s*(?:[:=–—-]|\bis)?\s*$/, '').replace(/\s*\([a-z ]*\)$/, '');
-  if (
-    !TOTAL_AFTER.test(right) &&
-    dishes.some((d) => [d, `${d}s`].some((n) => ` ${before}`.endsWith(` ${n}`)))
-  )
+  // no string is built per dish: a message can hold a thousand amounts, and the catalogue has hundreds of names
+  const ends = (text: string, d: string) =>
+    text.endsWith(d) && (text.length === d.length || text[text.length - d.length - 1] === ' ');
+  const singular = before.replace(/s$/, '');
+  if (!TOTAL_AFTER.test(right) && dishes.some((d) => ends(before, d) || ends(singular, d)))
     return true;
   const word = (PRICE_IN_END.test(right) ? PRICE_IN.exec(left) : null) ?? PRICE_AT.exec(left);
   return !!word && !TOTAL_WORD.test(word[1]!);
