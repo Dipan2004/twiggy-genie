@@ -173,3 +173,53 @@ describe('MCP tools', () => {
     expect(h.logs.join('')).not.toMatch(/zebra|audit write failed/);
   });
 });
+
+describe('half an emoji (a lone surrogate) is refused like a NUL', () => {
+  const HALF = `${MARK}\ud83d`;
+  it.each<[string, Record<string, unknown>]>([
+    ['in the message', { message: HALF }],
+    ['the second half alone', { message: `${MARK}\ude00` }],
+    ['the halves in the wrong order', { message: `${MARK}\ude00\ud83d` }],
+    ['nested', { cart: { dish_id: 'D0001', beneficiary: HALF } }],
+    ['in a key', { message: 'hello', [HALF]: 1 }],
+  ])('chat, %s', async (_, bad) => {
+    const p = await person();
+    const hits = await count('rate_limits');
+    refused(await as(p, 'POST', '/api/chat', bad));
+    expect(await count('rate_limits')).toBe(hits);
+  });
+  it('profile and evaluation token', async () => {
+    refused(await as(await person(), 'PUT', '/api/profile', { delivery_address: HALF }));
+    refused(await call(h, 'POST', '/api/eval/token', { body: { diet: 'veg', allergens: [HALF] } }));
+  });
+  it.each(['search_restaurants', 'add_to_cart'])(
+    'MCP %s: VALIDATION, and audited',
+    async (name) => {
+      const { token } = (await call(h, 'POST', '/api/eval/token', { body: { diet: 'any' } })).json;
+      const before = await count('tool_audit');
+      const args =
+        name === 'add_to_cart' ? { dish_id: 'D0001', beneficiary: HALF } : { query: HALF };
+      const r = await call(h, 'POST', '/mcp', {
+        body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: 'application/json, text/event-stream',
+        },
+      });
+      expect(r.text).toContain('VALIDATION');
+      expect(r.text).not.toContain(MARK);
+      expect(await count('tool_audit')).toBe(before + 1);
+    },
+  );
+  it('whole emoji work, from the person and from the model; half of one from the model is repaired', async () => {
+    const p = await person();
+    next = [{ args: { k: ['a\ud83d'] } }, 'Fine \u{1f600} \ud83d\\ud83d end'];
+    const r = await as(p, 'POST', '/api/chat', {
+      message: 'hello \u{1f600}\u{1f468}\u200d\u{1f467}',
+    });
+    expect(r.status, r.text).toBe(200);
+    const { messages } = (await as(p, 'GET', '/api/chat/history')).json;
+    expect(messages[0].text).toBe('hello \u{1f600}\u{1f468}\u200d\u{1f467}');
+    expect(messages.at(-1).text).toBe('Fine \u{1f600} \ufffd\\ud83d end');
+  });
+});

@@ -23,20 +23,23 @@ export const errorBody = (code: string, message: string, extra: Record<string, u
 
 export const MAX_JSON_BYTES = 16 * 1024;
 
-export const NUL_REFUSED = 'text must not contain a NUL character';
+export const BAD_TEXT = 'text must not contain a NUL character or a broken Unicode character';
 
-/** A NUL character anywhere in parsed JSON, keys included. PostgreSQL cannot store one. No recursion: a client sets the depth. */
-export function hasNul(json: unknown): boolean {
+/**
+ * A NUL character or half of an emoji (a lone surrogate) anywhere in parsed JSON, keys included. PostgreSQL cannot store either.
+ * No recursion: a client sets the depth.
+ */
+export function hasBadText(json: unknown): boolean {
   const todo = [json];
   for (const v of todo) {
     if (typeof v === 'string') {
-      if (v.includes('\0')) return true;
+      if (/\0|\p{Surrogate}/u.test(v)) return true;
     } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) todo.push(k, x);
   }
   return false;
 }
 
-/** Reads at most MAX_JSON_BYTES (also when chunked), requires application/json, parses, refuses NUL; throws HttpError. */
+/** Reads at most MAX_JSON_BYTES (also when chunked), requires application/json, parses, refuses text that cannot be stored; throws HttpError. */
 export async function readJson(c: Context): Promise<unknown> {
   if (!(c.req.header('content-type') ?? '').toLowerCase().startsWith('application/json'))
     throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Content-Type must be application/json');
@@ -63,13 +66,13 @@ export async function readJson(c: Context): Promise<unknown> {
   } catch {
     throw new HttpError(400, 'INVALID_JSON', 'Request body is not valid JSON');
   }
-  if (hasNul(json))
+  if (hasBadText(json))
     throw new HttpError(400, 'VALIDATION', 'Invalid request', {
       // names the field when its name is a plain one, never anything else that was sent
       issues: Object.entries(json as object)
-        .filter(([k, v]) => /^[a-z_]{1,40}$/.test(k) && hasNul(v))
+        .filter(([k, v]) => /^[a-z_]{1,40}$/.test(k) && hasBadText(v))
         .slice(0, 20)
-        .map(([path]) => ({ path, message: NUL_REFUSED })),
+        .map(([path]) => ({ path, message: BAD_TEXT })),
     });
   return json;
 }
