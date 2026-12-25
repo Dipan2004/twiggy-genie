@@ -143,29 +143,25 @@ async function verifyLegacyScrypt(password: string, stored: string): Promise<boo
   if (!Number.isInteger(nn) || nn < 2 ** 10 || nn > 2 ** 17 || (nn & (nn - 1)) !== 0) return false;
   if (!Number.isInteger(rr) || rr < 1 || rr > 16 || !Number.isInteger(pp) || pp < 1 || pp > 16)
     return false;
-  try {
-    const expected = fromB64(hash);
-    const got = await scryptAsync(password, fromB64(salt), nn, rr, pp, expected.length);
-    return got.length === expected.length && timingSafeEqual(got, expected);
-  } catch {
-    return false;
-  }
+  const expected = fromB64(hash);
+  if (expected.length < MAX_STORED.minTag) return false;
+  const got = await scryptAsync(password, fromB64(salt), nn, rr, pp, expected.length);
+  return got.length === expected.length && timingSafeEqual(got, expected);
 }
 
-/** Constant-time compare of the derived key. Malformed or out-of-bounds stored hashes are a mismatch, never a throw. */
+/**
+ * Constant-time compare of the derived key. Malformed or out-of-bounds stored hashes are a mismatch, never a throw. A derivation
+ * that fails DOES throw: "could not check" must not look like "wrong password".
+ */
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   if (stored.startsWith('scrypt$')) return verifyLegacyScrypt(password, stored);
   const parsed = parseArgon2(stored);
   if (!parsed) return false;
-  try {
-    const got = await argon2Async(password, parsed.salt, {
-      ...parsed,
-      tagLength: parsed.hash.length,
-    });
-    return got.length === parsed.hash.length && timingSafeEqual(got, parsed.hash);
-  } catch {
-    return false;
-  }
+  const got = await argon2Async(password, parsed.salt, {
+    ...parsed,
+    tagLength: parsed.hash.length,
+  });
+  return got.length === parsed.hash.length && timingSafeEqual(got, parsed.hash);
 }
 
 /** True when the stored hash is not Argon2id at exactly the current parameters (=> rehash after a successful login). */

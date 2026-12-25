@@ -37,14 +37,14 @@ export interface AppDeps {
  * REST app for the auth/profile plane (T06). /mcp arrives in T07 and will reuse `bearerAuth`.
  * Logging: method, path (never the query string), status, user id. Never headers, cookies, bodies or tokens.
  */
-/** The Hono app plus `close()` for the MCP handler (call on shutdown). */
+/** The Hono app plus `close()` for the MCP handler and the password worker (call on shutdown, after the server has drained). */
 export type App = Hono & { close(): Promise<void> };
 
 export function createApp({
   pool,
   config,
   logger,
-  hasher = createHasher(config.hashMaxInFlight, config.hashMaxQueue),
+  hasher = createHasher(config.hashMaxInFlight, config.hashMaxQueue, { logger }),
   handlers,
   llm,
   mcpFetch,
@@ -113,5 +113,10 @@ export function createApp({
     logger.error({ err: err.message, path: new URL(c.req.url).pathname }, 'unhandled error'); // message only
     return c.json(errorBody('INTERNAL', 'Internal error'), 500);
   });
-  return Object.assign(app, { close: mcp.close });
+  return Object.assign(app, {
+    close: async () => {
+      await hasher.close();
+      await mcp.close();
+    },
+  });
 }

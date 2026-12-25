@@ -5,9 +5,18 @@
  * Output shapes are the T07 boundary: the owning tasks (T08 catalog, T09 cart, T10 orders, T11 tracking) may add fields.
  */
 import { z } from 'zod';
+import { scrubTokens } from './audit.js';
 
 /** A42: positive integers are capped at the database's own integer limit (2,147,483,647), never beyond it. */
 const posInt = z.number().int().positive().max(2_147_483_647);
+
+/** Free text that is stored with the cart: never one of our tokens or confirmation ids. The message must not repeat the value. */
+const storedText = (min: number, max: number) =>
+  z
+    .string()
+    .min(min)
+    .max(max)
+    .refine((s) => scrubTokens(s) === s, 'must not contain a token or confirmation id');
 
 // ───────────── inputs ─────────────
 export const searchRestaurantsIn = z.strictObject({
@@ -33,8 +42,8 @@ export const addToCartIn = z.strictObject({
   mode: z.enum(['increment', 'set', 'remove']).default('increment'),
   replace_cart: z.boolean().default(false),
   order_cap_inr: posInt.optional(),
-  request_id: z.string().min(8).max(80).optional(),
-  beneficiary: z.string().max(40).optional(),
+  request_id: storedText(8, 80).optional(),
+  beneficiary: storedText(0, 40).optional(),
 });
 export const viewCartIn = z.strictObject({});
 export const previewOrderIn = z.strictObject({ max_total_inr: posInt.optional() });

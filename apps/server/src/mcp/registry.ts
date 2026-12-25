@@ -120,7 +120,7 @@ const scrub = (m: string): string =>
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
     .slice(0, 300);
 
-/** Validation failure => VALIDATION that lists the accepted keys. Issue messages carry paths, never the supplied values. */
+/** Validation failure => VALIDATION that lists the accepted keys. Issue messages carry paths and unknown key names, never the supplied values. */
 function validationBody(name: ToolName, error: z.ZodError): ToolErrorBody {
   const accepted = Object.keys((TOOLS[name].input as unknown as z.ZodObject).shape);
   return {
@@ -132,7 +132,7 @@ function validationBody(name: ToolName, error: z.ZodError): ToolErrorBody {
       accepted_keys: accepted,
       issues: error.issues
         .slice(0, 10)
-        .map((i) => ({ path: i.path.join('.'), message: i.message })),
+        .map((i) => ({ path: scrubTokens(i.path.join('.')), message: scrubTokens(i.message) })),
     },
   };
 }
