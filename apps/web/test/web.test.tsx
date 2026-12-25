@@ -424,7 +424,10 @@ describe('chat', () => {
   const drop = async (finished: boolean) => {
     signedIn();
     render(<App />);
-    await screen.findByLabelText('Conversation');
+    // the page's own first history request comes before the ones counted here
+    await waitFor(async () =>
+      expect((await screen.findByLabelText<HTMLInputElement>('Message')).disabled).toBe(false),
+    );
     const asked: (string | null)[] = [];
     const plain = globalThis.fetch;
     vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
