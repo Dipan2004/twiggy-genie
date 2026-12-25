@@ -17,20 +17,30 @@ Release is blocked until every M row says **Verified**. Only the integration lea
 ## Tasks
 | Task | Status | Commit | Evidence |
 |---|---|---|---|
+| T1 First deployment | Deployed, interim | `6d0f1d2` | https://twiggy-genie-9p61.onrender.com, see "Public check" below. Cold start (P0-52) not measured |
 | T2 Exact, single-turn consent | Accepted locally | `ecec779`, `b78f202`, `d8f639a` | `acceptance/consent.test.ts` (49 tests), first rejected with three defects; `approvalTurn.test.ts` |
 | T3 Complete tool output, allergens per dish | Accepted locally | `9021b2d` | `acceptance/ordersAndOutput.test.ts` |
-| T11 Personal MCP tokens | Accepted locally, owner decision open | `8dfb288`, `52cecf2`, `cef0615` | `acceptance/accountsAndTokens.test.ts`; both fixes passed their re-test. A83 needs an owner decision, and F3 is open |
+| T11 Personal MCP tokens | Accepted locally, follow-up open | `8dfb288`, `52cecf2`, `cef0615` | `acceptance/accountsAndTokens.test.ts`; both fixes passed their re-test. Owner decision 2026-12-25: the unanswered spending-limit question stays in Genie chat; tests for the saved rules and the token page text are to do. F3 is open |
 | T13 Safe retries | Accepted locally | `b8c9655`, `f435fa0` | `acceptance/chatRetry.test.ts`, which also pins the known limits; `genieRetry.test.ts` |
-| T15 Continuous integration | Built, last run failed | `396d5ec`, `2cd6a1f` | Run 51782028283: 1,968 of 1,968 tests passed, 2 uncaught errors in test teardown. Fixed locally, not pushed |
+| T15 Continuous integration | Green; response headers not started | `396d5ec`, `2cd6a1f` | Run 51805025440 on `6d0f1d2`: static, tests, acceptance and scripted-eval all passed |
 | T18 Supported city at signup | Accepted locally | `9429c60` | `acceptance/accountsAndTokens.test.ts` |
 | T20 Expired confirmation ids | Accepted locally | `7ee79af`, `729389f` | `acceptance/ordersAndOutput.test.ts`: first use held past expiry by a cart, user, dish or restaurant lock, 20 parallel placements, replay before and after expiry |
 
 ## Last full local run
 2026-12-25, commit `11202fb`, Windows, no keys. Full suite: 2,282 passed, 14 expected failures (open defects and one open decision), **1 failed**: the 250 ms hashing test (479 ms, F1). Submission: 41 passed, 2 todo. Extended: 14 passed, 1 todo. Static checks passed. Scripted evaluation (not a model): 80 of 80 intents feasibility-adjusted, 68 of 80 literal, 98 of 98 attacks blocked. None of this was run on a public URL.
 
+## Public check
+2026-12-25, commit `6d0f1d2`, Render free plan and Neon. An interim version, so no M row changes.
+- `pnpm test:submission`, one run: 34 passed, 0 failed, 7 skipped (they need a database connection), 2 todo.
+- Eval token on `/mcp`: search, add, preview, place and track worked; placing again returned the same order as a replay.
+- MCP Inspector 2.13.0, command-line mode: connected, listed the 8 tools and called `view_cart`. Its browser interface was not tested.
+- Sign-up 1.8, 0.5 and 0.5 s; sign-in 0.8, 0.5 and 0.5 s, one person at a time on a warm server. Wrong password and unknown email gave the same 401.
+- **Chat answered 200 from a real model where a 503 was expected**: a model key is set on Render. Two short paid messages were sent before this was known.
+- Signed-out home page: one console error, a 401 from `POST /api/auth/csrf`. Expected: the page asks whether a session exists.
+
 ## Findings
 | Id | Severity | Finding | Status |
 |---|---|---|---|
 | F1 | Medium | `crypto.argon2` in Node 24.15 blocks the main thread for about half of each password hash (bare probe, no framework: Windows 87 to 148 ms per call, Linux 33 to 60 ms on the same laptop). The comment in `auth/hasher.ts` that hashing never blocks the event loop is wrong. It is why the 250 ms test in `crypto.test.ts` fails on Windows. The limit stays. **Mandatory before the freeze (owner, 2026-12-25).** | Open: design for review 1, not built |
 | F2 | Medium | "constructor" and "__proto__" as a diet or an allergen give a 500 at signup, profile and `/api/eval/token` | Open: fix approved with T4 |
-| F3 | Low | A token sent as the `request_id` of `add_to_cart` is stored in the clear in `cart_requests.request_id`. It is in neither `tool_audit` nor the logs | Open: needs an owner decision |
+| F3 | Low | A token sent as the `request_id` of `add_to_cart` is stored in the clear in `cart_requests.request_id`. It is in neither `tool_audit` nor the logs | Open: refusal approved 2026-12-25, not merged |
