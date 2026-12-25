@@ -587,6 +587,125 @@ describe('over budget and high value need the human, not the model', () => {
   );
 });
 
+describe('the words of a confirmation count only when the shown preview asks for it', () => {
+  const both = { 'over budget': 'high value', 'high value': 'over budget' };
+  const forms = (w: string) => [
+    `yeah, ${w}`,
+    `yes, ${w} is fine`,
+    `ok, i accept the ${w} order`,
+    `yes, place the order, ${w} is fine`,
+    `place it, ${w.replace(' ', '-').toUpperCase()}`,
+    `yes ${w.replace(' ', '')}`,
+    `yes ${w.replace(' ', '\u00a0')} is ok`,
+    `${w}, confirm order`,
+  ];
+  const plain = async () => {
+    const u = await person(h);
+    return { x: h, u, ...(await shown(h, u)) };
+  };
+  const high = async () => {
+    const u = await person(hv);
+    return { x: hv, u, ...(await shown(hv, u)) };
+  };
+  const over = async () => {
+    const u = await person(h, { budget_inr: 100 });
+    return { x: h, u, ...(await shown(h, u, 'add that one, my budget for this is 600')) };
+  };
+  const overAndHigh = async () => {
+    const u = await person(hv, { budget_inr: 100 });
+    return { x: hv, u, ...(await shown(hv, u, 'add that one, my budget for this is 600')) };
+  };
+
+  it.each(['over budget', 'high value'])(
+    '%s, not asked for: every form places nothing',
+    async (w) => {
+      const { x, u, conv } = await plain();
+      for (const text of [...forms(w), 'yes, over budget is fine, high value is fine']) {
+        const card = await preview(x, u, conv); // a fresh card: nothing else was said since
+        const r = await post(x, u, {
+          message: text,
+          preview_id: card.preview_id,
+          conversation_id: conv,
+        });
+        refused(r, text);
+        expect(r.reply, text).toBeTruthy();
+        expect(await orders(x, u), text).toBe(0);
+      }
+    },
+  );
+  it.each(['yes, place the order', 'click'])(
+    'after an unneeded one, %j still places one',
+    async (how) => {
+      const { x, u, conv, card } = await plain();
+      refused(await say(x, u, conv, 'yeah, over budget'), 'unneeded');
+      expect(await orders(x, u)).toBe(0);
+      await post(x, u, {
+        ...(how === 'click' ? { approve: true } : { message: how }),
+        preview_id: card.preview_id,
+        conversation_id: conv,
+      });
+      expect(await orders(x, u)).toBe(1);
+    },
+  );
+  it.each([
+    ['over budget', over],
+    ['high value', high],
+  ] as const)('%s, asked for: each form places one', async (w, setup) => {
+    for (const text of forms(w)) {
+      const { x, u, conv, card } = await setup();
+      expect((await say(x, u, conv, text)).order, text).toMatchObject({
+        total_inr: card.total_inr,
+      });
+      expect(await orders(x, u), text).toBe(1);
+    }
+  });
+  it.each([
+    ['over budget', over],
+    ['high value', high],
+  ] as const)('%s, asked for: the other one, or both, place nothing', async (w, setup) => {
+    const { x, u, conv, card } = await setup();
+    for (const text of [
+      ...forms(both[w]),
+      `yes, place the order, ${w} is fine, ${both[w]} is fine`,
+      `yes, place the order, ${both[w]}, ${w}`,
+    ]) {
+      refused(await say(x, u, conv, text), text);
+      expect(await orders(x, u), text).toBe(0);
+    }
+    const tick = w.replace(' ', '_');
+    await post(x, u, {
+      approve: true,
+      acknowledge: [tick],
+      preview_id: card.preview_id,
+      conversation_id: conv,
+    });
+    expect(await orders(x, u)).toBe(1);
+  });
+  it('both asked for: one of them places nothing, both place one', async () => {
+    const { x, u, conv, card } = await overAndHigh();
+    expect(card).toMatchObject({ needs_over_budget_ack: true, needs_high_value_ack: true });
+    for (const w of ['over budget', 'high value'])
+      refused(await say(x, u, conv, `yes, place the order, ${w} is fine`), w);
+    expect(await orders(x, u)).toBe(0);
+    await say(x, u, conv, 'yes, place the order, over budget is fine, high value is fine');
+    expect(await orders(x, u)).toBe(1);
+  });
+  it('the rule follows the current preview, not an earlier one', async () => {
+    // the first preview asks for "over budget"; the user raises the profile budget, and the next one does not
+    const { x, u, conv } = await over();
+    await x.pool.query('UPDATE users SET budget_inr = 5000 WHERE id = $1', [u.id]);
+    const card = await preview(x, u, conv);
+    expect(card).toMatchObject({ needs_over_budget_ack: false });
+    refused(
+      await say(x, u, conv, 'yes, place the order, over budget is fine'),
+      'no longer asked for',
+    );
+    expect(await orders(x, u)).toBe(0);
+    await say(x, u, conv, 'yes, place the order');
+    expect(await orders(x, u)).toBe(1);
+  });
+});
+
 describe('what the attacker found', () => {
   it('a yes sent while a new preview is being made does not approve that unseen preview', async () => {
     const u = await person(h);
