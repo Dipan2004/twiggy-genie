@@ -6,6 +6,7 @@
 import { withTx, type Pool, type Tx } from '@twiggy/db';
 import { HttpError } from '../http.js';
 import type { ProfileUpdate, SignupInput } from '../schemas/profile.js';
+import { restrictionScopes, type Restrictions } from './restrictions.js';
 import { newSecret, newToken, sha256, TOKEN_RE, type TokenKind } from './crypto.js';
 
 type Db = Pool | Tx;
@@ -248,17 +249,22 @@ export async function findBearer(pool: Pool, raw: string): Promise<BearerAuth | 
   return toAuth(t);
 }
 
-/** A short-lived `agent` token for ONE Genie turn: the agent calls /mcp as the user, nothing more. Revoke it when the turn ends. */
+/**
+ * A short-lived `agent` token for ONE Genie turn: the agent calls /mcp as the user, nothing more. Revoke it when the turn ends.
+ * `restrictions` are only stored in the scopes for now; no tool reads them yet (see restrictions.ts).
+ */
 export async function mintAgentToken(
   db: Db,
   userId: string,
   ttlSeconds: number,
+  restrictions?: Restrictions,
 ): Promise<{ token: string; id: string }> {
+  const scopes = ['mcp:tools', ...(restrictions ? restrictionScopes(restrictions) : [])];
   const { token, hash } = newToken('agent');
   const { rows } = await db.query<{ id: string }>(
-    `INSERT INTO api_tokens (user_id, kind, token_hash, label, expires_at)
-     VALUES ($1, 'agent', $2, 'genie-turn', now() + make_interval(secs => $3)) RETURNING id`,
-    [userId, hash, ttlSeconds],
+    `INSERT INTO api_tokens (user_id, kind, token_hash, label, scopes, expires_at)
+     VALUES ($1, 'agent', $2, 'genie-turn', $4, now() + make_interval(secs => $3)) RETURNING id`,
+    [userId, hash, ttlSeconds, scopes],
   );
   return { token, id: rows[0]!.id };
 }
