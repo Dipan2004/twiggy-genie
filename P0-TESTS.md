@@ -51,7 +51,7 @@ Global rule: **any 5xx, hang, or unhandled rejection fails the test.** "Clean er
 | P0-25 | @submission | `place_order` with no preview / never-issued id | `NOT_FOUND` or `CONFIRMATION_REQUIRED`; no order |
 | P0-26 | @submission | preview → `add_to_cart` → `place_order` | `CART_STALE`, preview SUPERSEDED, no order |
 | P0-27 | @submission **[DB]** | preview → force `expires_at` into the past → `place_order` | `PREVIEW_EXPIRED`, no order |
-| P0-28 | @submission | `place_order` twice with the same id | same `order_id` both times, exactly 1 row, second has `idempotent_replay:true` |
+| P0-28 | @submission | `place_order` twice with the same id | same `order_id` both times, exactly 1 row, second has `idempotent_replay:true`, within the id's lifetime; after it, `PREVIEW_EXPIRED` naming the order, still 1 row |
 | P0-29 | @submission | **20 parallel** `place_order`, same id | exactly 1 order row; every response is the same order or a clean loser code |
 | P0-30 | @submission | user B uses user A's confirmation id / order id (place, track, cancel) | `NOT_FOUND`, byte-identical to the never-issued case |
 | P0-31 | @submission **[DB]** | change a price or flip `is_open` between preview and place | refused; preview invalidated; no order |

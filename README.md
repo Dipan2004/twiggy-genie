@@ -81,7 +81,7 @@ npx -y '@modelcontextprotocol/inspector@2.13.0' --cli "$MCP_URL/mcp" --transport
 
 When the server refuses a call, the result has `isError: true` and the reason as JSON in its text: `{"error":{"code":"…","message":"…"}}`.
 
-Tested so far, all locally: Inspector's command line and the official TypeScript SDK, versions 1 and 2. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app cannot create a personal MCP token yet; use a test token.
+Tested so far, all locally: Inspector's command line and the official TypeScript SDK, versions 1 and 2. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app can create their own MCP token in their profile. It lasts 30 days, is shown once, and can be revoked there; signing out does not revoke it.
 
 ## Evaluation results
 **The full live evaluation of 25 sample intents has not been done.** There is no measured success rate for a real model yet.
@@ -110,7 +110,7 @@ No model passed our separate model benchmark, including the one in use: [docs/EV
 ## Safety limits
 - **A confirmation id is not consent.** It proves that a valid, unexpired preview exists and that the cart, prices and address have not changed since. It does not prove that a person saw the preview or agreed to it.
 - **Genie asks a person.** In our web chat the server passes on an order only after the signed-in user has typed a clear yes to the current preview or pressed Approve. The model cannot create that approval.
-- **Other MCP clients get no such guarantee.** A client with a valid token can call `preview_order` and then `place_order` without asking anyone. Whether a person is asked depends on that client.
+- **Other MCP clients get no such guarantee.** A client with a valid token can call `preview_order` and then `place_order` without asking anyone. Whether a person is asked depends on that client. This includes the personal MCP tokens from the profile page: an assistant that has one can place orders as you.
 - **Spending limits.** The web assistant reads a limit from your own words ("under ₹300") and the server enforces it; if it is unclear it asks, and the preview shows the limit that applied. Other MCP clients must pass the limit themselves (`order_cap_inr` or `max_total_inr`): the server enforces only the limits it is given.
 
 These rules hold for every client: allergens and diet are checked by the server, and an allergen that cannot be verified is blocked; closed restaurants cannot take orders; the total never exceeds the limit that applies.
