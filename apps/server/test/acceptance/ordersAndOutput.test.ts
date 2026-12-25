@@ -2,7 +2,7 @@
  * Independent acceptance check of two promises, over real HTTP with both official MCP SDK generations:
  * - M3: "place_order must never succeed without a valid, unexpired confirmation id" (used ids, and a first use that waits);
  * - every tool's text is the whole result as JSON, and says which allergens a dish has without ever calling it free of any.
- * Allergens are compared with the raw dataset file, not with the server's own tables. `it.fails` marks an open defect.
+ * Allergens are compared with the raw dataset file, not with the server's own tables.
  */
 import { serve } from '@hono/node-server';
 import { Client as ClientV2, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -113,21 +113,25 @@ const expire = (id: string, ms: number) =>
             expires_at = clock_timestamp() + $2 * interval '1 millisecond' WHERE id = $1`,
     [id, ms],
   );
-/** Runs `f` while its cart is locked by someone else, and lets go only after the preview has expired. */
-async function heldPastExpiry(p: { id: string; cart_id: string }, f: () => Promise<Result>) {
+/** Runs `f` while someone else holds a row it needs (its cart, or `rows`), and lets go only after the preview has expired. */
+async function heldPastExpiry(
+  p: { id: string; cart_id: string },
+  f: () => Promise<Result>,
+  rows: { from: string; id: string } = { from: 'carts', id: p.cart_id },
+) {
   const holder = await h.pool.connect();
   try {
     await holder.query('BEGIN');
-    await holder.query('SELECT 1 FROM carts WHERE id = $1 FOR UPDATE', [p.cart_id]);
+    await holder.query(`SELECT 1 FROM ${rows.from} WHERE id = $1 FOR UPDATE`, [rows.id]);
     await expire(p.id, 2000);
     const state = async () =>
       (
         await h.pool.query(
           `SELECT expires_at <= clock_timestamp() AS over,
                   EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-                           AND wait_event_type = 'Lock' AND query LIKE '%FROM carts%FOR UPDATE%') AS waiting
+                           AND wait_event_type = 'Lock' AND query LIKE '%' || $2 || '%') AS waiting
              FROM order_previews WHERE id = $1`,
-          [p.id],
+          [p.id, rows.from],
         )
       ).rows[0] as { over: boolean; waiting: boolean };
     const result = f();
@@ -221,16 +225,74 @@ describe('T20: the id expires while place_order waits for the cart lock', () => 
     expect(await ordersOf(p.user_id)).toBe(1);
   });
 
-  // DEFECT: the first use compares expires_at with now(), which stands still from the start of the transaction.
-  it.fails('a first use is refused and orders nothing', async () => {
+  /** Everything a placement writes, for this person. */
+  const written = async (p: { id: string; user_id: string; cart_id: string }) =>
+    (
+      await h.pool.query(
+        `SELECT v.status, v.consumed_at, c.status AS cart, c.version,
+                (SELECT json_agg(l ORDER BY l.dish_id) FROM cart_lines l WHERE l.cart_id = c.id) AS lines,
+                (SELECT count(*)::int FROM orders WHERE user_id = $2) AS orders,
+                (SELECT count(*)::int FROM order_items) AS items,
+                (SELECT count(*)::int FROM order_events) AS events,
+                (SELECT count(*)::int FROM audit_log WHERE user_id = $2) AS audit
+           FROM order_previews v JOIN carts c ON c.id = v.cart_id WHERE v.id = $1`,
+        [p.id, p.user_id],
+      )
+    ).rows[0];
+  it.each(['carts', 'users', 'dishes', 'restaurants'])(
+    'a first use that waits for a row of %s is refused, and everything is rolled back',
+    async (from) => {
+      const { tool } = await connect('v2', await mint());
+      const args = { confirmation_id: await preview(tool) };
+      const p = await last();
+      const restaurant = raw.find((d) => d.id === dish)!.restaurant_id;
+      const id = { carts: p.cart_id, users: p.user_id, dishes: dish, restaurants: restaurant }[
+        from
+      ]!;
+      const before = await written(p);
+      expect(before).toMatchObject({ status: 'ACTIVE', cart: 'OPEN', orders: 0 });
+      const r = await heldPastExpiry(p, () => tool('place_order', args), { from, id });
+      expect(err(r).code).toBe('PREVIEW_EXPIRED');
+      expect(await written(p)).toEqual(before);
+      expect(err(await tool('place_order', args)).code).toBe('PREVIEW_EXPIRED'); // and it stays refused
+      // the cart is as it was: a new preview of it can be placed, once
+      const { confirmation_id } = ok(await tool('preview_order'));
+      ok(await tool('place_order', { confirmation_id }));
+      expect(await ordersOf(p.user_id)).toBe(1);
+    },
+  );
+
+  it('a wait that ends before the expiry still places the order', async () => {
     const { tool } = await connect('v2', await mint());
     const args = { confirmation_id: await preview(tool) };
     const p = await last();
-    const r = await heldPastExpiry(p, () => tool('place_order', args));
-    expect({ refused: r.isError === true, orders: await ordersOf(p.user_id) }).toEqual({
-      refused: true,
-      orders: 0,
-    });
+    const holder = await h.pool.connect();
+    await holder.query('BEGIN');
+    await holder.query('SELECT 1 FROM dishes WHERE id = $1 FOR UPDATE', [dish]);
+    const r = tool('place_order', args);
+    await new Promise((f) => setTimeout(f, 500));
+    expect(await ordersOf(p.user_id)).toBe(0);
+    await holder.query('COMMIT');
+    holder.release();
+    ok(await r);
+    expect(await ordersOf(p.user_id)).toBe(1);
+  });
+
+  it('20 placements at once: one order; replays name it before the expiry, refusals after', async () => {
+    const { tool } = await connect('v1', await mint());
+    const args = { confirmation_id: await preview(tool) };
+    const p = await last();
+    const twenty = () => Promise.all(Array.from({ length: 20 }, () => tool('place_order', args)));
+    const first = (await twenty()).map(ok);
+    expect(new Set(first.map((o) => o.order_id)).size).toBe(1);
+    expect(first.filter((o) => !o.idempotent_replay)).toHaveLength(1);
+    expect((await twenty()).map(ok).every((o) => o.idempotent_replay)).toBe(true);
+    await expire(p.id, -1);
+    for (const r of await twenty()) {
+      expect(err(r).code).toBe('PREVIEW_EXPIRED');
+      expect(err(r).message).toContain(first[0]!.order_id);
+    }
+    expect(await ordersOf(p.user_id)).toBe(1);
   });
 });
 
