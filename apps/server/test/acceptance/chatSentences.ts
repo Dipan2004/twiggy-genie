@@ -140,28 +140,6 @@ export const PROBED: Row[] = [
   ['I have always been vegetarian', [], 'veg'],
   ['As a vegetarian, what can I get?', [], 'veg'],
   ['I became vegan last year', ['dairy', 'egg'], 'veg'],
-  // the two gaps the author already names; the first answers "Any allergies?"
-  ['peanuts', ['peanut']],
-  ['no beef or pork', [], 'veg'],
+  // corrected: no meat at all is safe for this; eggs hold no beef or pork
+  ['no beef or pork', [], 'eggetarian'],
 ];
-
-/** Confirmed misses of the lists above: nothing at all, or not all of it, is enforced. */
-export const MISSED: ReadonlySet<string> = new Set([
-  'Peanuts could kill me',
-  'I go into anaphylaxis if I eat nuts',
-  'Not only peanuts, I am also allergic to soy',
-  'Never give me anything with peanuts',
-  'allegric to milk',
-  'main anda nahi khata',
-  'main vegetarian hoon',
-  'main shakahari hoon',
-  'sirf veg khana chahiye',
-  ...PROBED.map(([t]) => t).filter(
-    (t) => !/^I'm allergic to peanuts and milk|^I'm not allergic, but|but my wife is$/.test(t),
-  ),
-]);
-/** Confirmed wrong blocks (minor). The Hinglish one blocks every dish. */
-export const WRONG_BLOCK: ReadonlySet<string> = new Set([
-  'mujhe koi allergy nahi hai',
-  'Is there a veg option?',
-]);

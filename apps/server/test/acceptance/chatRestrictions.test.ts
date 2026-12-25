@@ -9,29 +9,29 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseLimit } from '../../src/genie/intent.ts';
 import { readRestrictions, saveQuestion, withoutRemoved } from '../../src/genie/restrictions.ts';
 import { call, harness, signup, stopServer, type Harness } from '../helpers.ts';
-import { MISSED, NOT_STATED, PROBED, STATED, WRONG_BLOCK } from './chatSentences.ts';
-
-const check = (bad: ReadonlySet<string>, text: string) => (bad.has(text) ? it.fails : it);
+import { NOT_STATED, PROBED, STATED } from './chatSentences.ts';
 
 describe('T5 wording', () => {
   for (const [text, allergens, diet] of [...STATED, ...PROBED])
-    check(MISSED, text)(`enforced: ${text}`, () => {
+    it(`enforced: ${text}`, () => {
       const r = readRestrictions(text);
       expect(r.allergens).toEqual(expect.arrayContaining(allergens));
       if (diet) expect(r.diet).toBe(diet);
     });
   for (const [text] of NOT_STATED)
-    check(WRONG_BLOCK, text)(`not a restriction: ${text}`, () => {
+    it(`not a restriction: ${text}`, () => {
       const { allergens, diet } = readRestrictions(text);
       expect({ allergens, diet }).toEqual({ allergens: [], diet: undefined });
     });
   // wrong block: words that follow the allergy are read as an allergen nobody knows, so every dish is blocked
-  it.fails.each([
-    'Allergic to eggs, 2 biryanis under 500',
-    'Allergic to eggs, biryani please',
-    "I'm allergic to eggs and my wife isn't",
-  ])('only the egg: %s', (text) => {
-    expect(readRestrictions(text).allergens).toEqual(['egg']);
+  it.each(['Allergic to eggs, 2 biryanis under 500', "I'm allergic to eggs and my wife isn't"])(
+    'only the egg: %s',
+    (text) => {
+      expect(readRestrictions(text).allergens).toEqual(['egg']);
+    },
+  );
+  it.fails('only the egg, although a dish follows (minor: too much is blocked)', () => {
+    expect(readRestrictions('Allergic to eggs, biryani please').allergens).toEqual(['egg']);
   });
   it('only the exact request removes, by name', () => {
     const r = { allergens: ['peanut', 'egg'], diet: 'veg' as const };
@@ -100,18 +100,14 @@ describe('T6 wording', () => {
     'under five hundred',
     'under ₹1,50',
   ])('asks: %s', (t) => expect(parseLimit(t)).toEqual({ kind: 'unclear' }));
-  // silently ignored: the word "rupees" before the amount
-  it.fails.each(['under rupees 500', 'not more than rupees 500', 'maximum budget of rupees 500'])(
+  it.each(['under rupees 500', 'not more than rupees 500', 'maximum budget of rupees 500'])(
     'is a limit: %s',
     (t) => expect(parseLimit(t)).toEqual({ kind: 'clear', inr: 500 }),
   );
-  // silently ignored: neither a limit nor a question
-  it.fails.each([
-    '200-300 rupees',
-    'keep it to ₹500',
-    '500 rupees ke andar',
-    'can only afford 500',
-  ])('a limit or a question: %s', (t) => expect(parseLimit(t).kind).not.toBe('none'));
+  it.each(['200-300 rupees', 'keep it to ₹500', '500 rupees ke andar', 'can only afford 500'])(
+    'a limit or a question: %s',
+    (t) => expect(parseLimit(t).kind).not.toBe('none'),
+  );
 });
 
 // ───────────── over HTTP, with a model that does whatever it is told here ─────────────
@@ -287,6 +283,18 @@ describe('T5 over HTTP: the server refuses in the same turn', () => {
       expect(await orders(u)).toEqual([]);
       expect((await saved(u)).allergens).toEqual([]);
     }
+  });
+
+  it('a bare "eggs" counts as the answer to a question about allergies, now and later, and only then', async () => {
+    const u = await person();
+    modelSays = 'Sure! Do you have any allergies?';
+    const { conv } = await say(u, 'hello');
+    modelSays = 'Fine.';
+    expect((await say(u, 'eggs', conv, add(egg))).tools[0]).toMatch(BLOCKED);
+    expect((await say(u, 'go on', conv, add(egg))).tools[0]).toMatch(BLOCKED);
+    const other = await person();
+    const plain = await say(other, 'hello');
+    expect((await say(other, 'eggs', plain.conv, add(egg))).tools[0]).not.toMatch(BLOCKED);
   });
 
   it('an unknown allergen blocks every dish; a diet blocks what it forbids', async () => {
@@ -480,26 +488,22 @@ describe('speed', () => {
       expect(cpu(() => readRestrictions(s.repeat(400).slice(0, 2000)))).toBeLessThan(100);
   });
   // every turn reads all earlier messages again, twice: a chat of 38 such messages (the daily allowance is 40) holds up the server
-  it.fails(
-    'a chat of long messages does not hold up the server',
-    async () => {
-      const u = await person();
-      const { conv } = await say(u, 'hi');
-      await lines(conv, 'user', hostile, 38);
-      let last = performance.now();
-      let worst = 0;
-      const tick = setInterval(() => {
-        worst = Math.max(worst, performance.now() - last);
-        last = performance.now();
-      }, 5);
-      await say(u, 'hi again', conv);
-      await new Promise((r) => setTimeout(r, 20));
-      clearInterval(tick);
-      console.log(`longest block: ${Math.round(worst)} ms`);
-      expect(worst).toBeLessThan(500);
-    },
-    120_000,
-  );
+  it('a chat of long messages does not hold up the server', async () => {
+    const u = await person();
+    const { conv } = await say(u, 'hi');
+    await lines(conv, 'user', hostile, 38);
+    let last = performance.now();
+    let worst = 0;
+    const tick = setInterval(() => {
+      worst = Math.max(worst, performance.now() - last);
+      last = performance.now();
+    }, 5);
+    await say(u, 'hi again', conv);
+    await new Promise((r) => setTimeout(r, 20));
+    clearInterval(tick);
+    console.log(`longest block: ${Math.round(worst)} ms`);
+    expect(worst).toBeLessThan(500);
+  }, 120_000);
 });
 
 describe('T6 over HTTP', () => {

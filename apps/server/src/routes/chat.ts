@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import {
   addDailySpendPaise,
   appendMessage,
+  askedAllergies,
   createApproval,
   createConversation,
   dailySpendPaise,
@@ -31,6 +32,7 @@ import type { ModelMessage } from 'ai';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
+import { createGate } from '../auth/hasher.js';
 import type { Restrictions } from '../auth/restrictions.js';
 import { hit, mintAgentToken, revokeToken, tightenProfile } from '../auth/store.js';
 import type { ServerConfig } from '../config.js';
@@ -48,6 +50,7 @@ import { ACK_HIGH_VALUE, ACK_OVER_BUDGET, isClearCart, readApproval } from '../g
 import { hearLimit, limitStillOpen, OFFERS, overLimitText } from '../genie/limit.js';
 import {
   appliedText,
+  asAnswer,
   beyond,
   describe,
   isSaveQuestion,
@@ -168,9 +171,29 @@ async function savedReply(
 const polite = (status: 429 | 503, code: string, message: string) =>
   new HttpError(status, code, message);
 
+/** Turns that may wait for a slot, and for how long (A93). A waiting turn holds no database connection. */
+const MAX_WAITING_TURNS = 8;
+const MAX_WAIT_MS = 10_000;
+
 export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env> {
   const app = new Hono<Env>();
-  let active = 0; // turns running in THIS process (A60)
+  // turns running in THIS process (A60)
+  const turns = createGate(config.genieMaxConcurrentTurns, MAX_WAITING_TURNS, {
+    maxWaitMs: MAX_WAIT_MS,
+    refusal: () =>
+      new HttpError(
+        503,
+        'BUSY',
+        'The assistant is busy right now. Please try again in a few seconds.',
+        {},
+        { 'retry-after': '3' },
+      ),
+  });
+  /** Waits for a turn slot. Returns the function that gives it back. */
+  const takeSlot = () =>
+    new Promise<() => void>((got, refused) => {
+      turns.run(() => new Promise<void>((leave) => got(leave))).catch(refused);
+    });
   /** messages being answered in THIS process. A repeat waits here, holding no turn slot and no connection */
   const running = new Map<string, Promise<void>>();
   /** Waits until nobody is answering this message, then claims it. Returns the release (safe to call twice). */
@@ -201,7 +224,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
     const streamed = c.req.header('accept')?.includes('text/event-stream') ?? false;
     const userText = req.message ?? APPROVE_CLICK_TEXT;
 
-    /** Throws if this turn may not run; otherwise it has a slot, which the caller gives back. */
+    /** Throws if this turn may not run; otherwise it has a slot, and the caller calls the result to give it back. */
     const admit = async () => {
       // a cart action needs no model and costs nothing, so a person can always get out of a cart that is stuck
       if (!llm && !cartAction)
@@ -210,35 +233,32 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
           'GENIE_UNAVAILABLE',
           'The assistant is not available right now. Browsing and your cart still work.',
         );
-      // spend controls first: a refused request costs nothing and touches no conversation
-      if (!cartAction && (await dailySpendPaise(pool)) >= config.dailyLlmBudgetInr * 100)
-        throw polite(
-          429,
-          'DEMO_BUDGET_REACHED',
-          'The demo budget for today has been used up. Please try again tomorrow.',
-        );
-      if (
-        !cartAction &&
-        (await hit(pool, `genie:user:${userId}`, 86_400)).hits > config.genieUserDailyMessages
-      )
-        throw polite(
-          429,
-          'DAILY_MESSAGE_LIMIT',
-          "You have reached today's message limit. Please come back tomorrow.",
-        );
-
       if (req.conversation_id && !(await ownsConversation(pool, req.conversation_id, userId)))
         throw new HttpError(404, 'NOT_FOUND', 'No such conversation');
-      // reserve a turn slot (check + increment in one tick): each turn holds a pooled connection AND needs others for /mcp (A60)
-      if (active >= config.genieMaxConcurrentTurns)
-        throw new HttpError(
-          503,
-          'BUSY',
-          'The assistant is busy right now. Please try again in a few seconds.',
-          {},
-          { 'retry-after': '3' },
-        );
-      active++;
+      // each turn holds a pooled connection AND needs others for /mcp (A60)
+      const leave = await takeSlot();
+      try {
+        // spend controls after the wait, so they count what the turns before this one cost
+        if (!cartAction && (await dailySpendPaise(pool)) >= config.dailyLlmBudgetInr * 100)
+          throw polite(
+            429,
+            'DEMO_BUDGET_REACHED',
+            'The demo budget for today has been used up. Please try again tomorrow.',
+          );
+        if (
+          !cartAction &&
+          (await hit(pool, `genie:user:${userId}`, 86_400)).hits > config.genieUserDailyMessages
+        )
+          throw polite(
+            429,
+            'DAILY_MESSAGE_LIMIT',
+            "You have reached today's message limit. Please come back tomorrow.",
+          );
+        return leave;
+      } catch (e) {
+        leave();
+        throw e;
+      }
     };
 
     /** The turn itself, inside its transaction. What the tools do is committed by /mcp on its own, whatever happens here. */
@@ -417,10 +437,18 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
             const convId = req.conversation_id ?? (await createConversation(tx, userId));
             // read under the conversation's lock: everything the person ever stated here goes into the token of this turn
             const lines = await plainLines(tx, convId);
-            const before = lines.filter((l) => l.role === 'user').map((l) => l.text);
+            const before = restrictionsIn(
+              lines
+                .filter((l) => l.role === 'user')
+                .map((l) => (l.asked ? asAnswer(l.text) : l.text)),
+            );
+            const text = req.message ?? '';
             const said: Said = {
-              before: restrictionsIn(before),
-              now: restrictionsIn([...before, req.message ?? '']),
+              before,
+              now: restrictionsIn(
+                [(await askedAllergies(tx, convId)) ? asAnswer(text) : text],
+                before,
+              ),
               lines: lines.filter((l) => l.role === 'assistant').map((l) => l.text),
               last: lines.at(-1)?.role === 'assistant' ? lines.at(-1)!.text : '',
             };
@@ -458,6 +486,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
     };
 
     const release = turnKey ? await claim(turnKey) : () => undefined;
+    let leave: () => void;
     try {
       const saved = messageKey && (await savedReply(pool, userId, messageKey, bodySha256));
       if (saved) {
@@ -468,7 +497,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
             )
           : c.json(saved);
       }
-      await admit();
+      leave = await admit();
     } catch (e) {
       release();
       throw e;
@@ -479,7 +508,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
         const r = await run();
         return c.json(r.json, r.status);
       } finally {
-        active--;
+        leave();
         release();
       }
     }
@@ -498,7 +527,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
           error: { code: 'INTERNAL', message: 'Something went wrong. Please try again.' },
         });
       } finally {
-        active--;
+        leave();
         release();
       }
     });
