@@ -520,6 +520,31 @@ async function orderOut(
   };
 }
 
+/**
+ * A used confirmation id: its original order until the id expires, then a refusal that names that order. Never a second order.
+ * clock_timestamp(), not now(): the call may have waited for the cart lock past the expiry.
+ */
+async function replayOrder(tx: Tx, deps: OrderDeps, previewId: string): Promise<PlaceOut> {
+  const o = (
+    await tx.query<{ id: string; past_expiry: boolean }>(
+      `SELECT o.id, p.expires_at <= clock_timestamp() AS past_expiry
+         FROM orders o JOIN order_previews p ON p.id = o.preview_id WHERE p.id = $1`,
+      [previewId],
+    )
+  ).rows[0];
+  if (!o) throw new Error('consumed preview without an order'); // INTERNAL: never fabricate
+  if (o.past_expiry)
+    throw new McpToolError(
+      'PREVIEW_EXPIRED',
+      `This confirmation_id has expired. It was already used to place order ${o.id}: that order exists and was not placed again.`,
+      {
+        suggestion: `Call track_order with order_id ${o.id} to see its current status.`,
+        details: { order_id: o.id },
+      },
+    );
+  return orderOut(tx, deps, o.id, true);
+}
+
 export async function placeOrder(
   deps: OrderDeps,
   userId: string,
@@ -552,14 +577,8 @@ export async function placeOrder(
         ).rows[0];
         if (!cart || !pv) throw notFound();
 
-        // 3. replay: a consumed preview answers with its original order
-        if (pv.status === 'CONSUMED') {
-          const o = (
-            await tx.query<{ id: string }>('SELECT id FROM orders WHERE preview_id = $1', [pv.id])
-          ).rows[0];
-          if (!o) throw new Error('consumed preview without an order'); // INTERNAL: never fabricate
-          return orderOut(tx, deps, o.id, true);
-        }
+        // 3. replay: a consumed preview answers with its original order until it expires
+        if (pv.status === 'CONSUMED') return replayOrder(tx, deps, pv.id);
         if (pv.status !== 'ACTIVE' || pv.past_expiry)
           throw notPlaceable(pv, deps.previewTtlSeconds);
 
@@ -576,12 +595,7 @@ export async function placeOrder(
               [pv.id, userId],
             )
           ).rows[0]!;
-          if (again.status === 'CONSUMED') {
-            const o = (
-              await tx.query<{ id: string }>('SELECT id FROM orders WHERE preview_id = $1', [pv.id])
-            ).rows[0];
-            if (o) return orderOut(tx, deps, o.id, true);
-          }
+          if (again.status === 'CONSUMED') return replayOrder(tx, deps, pv.id);
           throw notPlaceable(again, deps.previewTtlSeconds);
         }
 

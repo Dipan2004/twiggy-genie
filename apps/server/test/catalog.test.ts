@@ -2,8 +2,14 @@
 import { evaluateDish } from '@twiggy/core';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { McpToolError } from '../src/mcp/errors.ts';
-import { getMenuIn, searchRestaurantsIn } from '../src/mcp/schemas.ts';
+import {
+  getMenuIn,
+  getMenuOut,
+  searchRestaurantsIn,
+  searchRestaurantsOut,
+} from '../src/mcp/schemas.ts';
 import { getMenu, searchRestaurants } from '../src/services/catalog.ts';
 import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
@@ -337,6 +343,26 @@ describe('P0-13/14/15/16 allergens and diets', () => {
     expect(s.hidden_ineligible_count).toBe(111 * 25);
     expect(s.hidden_summary).toContain('ALLERGEN_UNVERIFIABLE');
     expect(s.hidden_summary).not.toMatch(/\bsafe\b/i);
+  });
+  it("every dish lists the row's allergens_present; no result has an allergen_free field, and the schema warns about an empty list", async () => {
+    const uid = await user({ allergens: ['sesame'], city: 'Bengaluru' });
+    const rows = (await h.pool.query('SELECT id, allergens_present FROM dishes')).rows;
+    const present = new Map(rows.map((d) => [d.id as string, d.allergens_present as string[]]));
+    const menus = await allMenus(uid);
+    const s = await search(uid, { include_ineligible: true, open_only: false, limit: 20 });
+    const fromMenus = menus.flatMap((m) => m.dishes);
+    const fromSearch = s.restaurants.flatMap((r) => r.matching_dishes);
+    expect(fromMenus).toHaveLength(3000);
+    expect(fromSearch.length).toBeGreaterThan(0);
+    for (const d of [...fromMenus, ...fromSearch])
+      expect(d.allergens_present, d.dish_id).toEqual(present.get(d.dish_id));
+    // sesame is UNKNOWN for every dish: an empty list must still be blocked, never presented as safe
+    const empty = fromMenus.filter((d) => d.allergens_present.length === 0);
+    expect(empty.length).toBeGreaterThan(0);
+    expect(empty.every((d) => d.blocked_reasons.includes('ALLERGEN_UNVERIFIABLE'))).toBe(true);
+    expect(JSON.stringify([menus, s])).not.toMatch(/allergen_free/i);
+    for (const out of [searchRestaurantsOut, getMenuOut])
+      expect(JSON.stringify(z.toJSONSchema(out))).toMatch(/empty list does not prove/);
   });
   it('P0-16 diets: veg => only veg; eggetarian => veg or egg; jain => only jain_friendly; nonveg/any => all', async () => {
     const seen = async (diet: string) =>

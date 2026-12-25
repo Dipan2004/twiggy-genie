@@ -121,11 +121,6 @@ const scrub = (m: string): string =>
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
     .slice(0, 300);
 
-const textOf = (v: unknown): string => {
-  const s = JSON.stringify(v);
-  return s.length > 4000 ? `${s.slice(0, 4000)}…` : s;
-};
-
 /** Validation failure => VALIDATION that lists the accepted keys. Issue messages carry paths, never the supplied values. */
 function validationBody(name: ToolName, error: z.ZodError): ToolErrorBody {
   const accepted = Object.keys((TOOLS[name].input as unknown as z.ZodObject).shape);
@@ -170,7 +165,8 @@ export async function run(
         error = internalError();
       } else {
         result = {
-          content: [{ type: 'text', text: textOf(out.data) }],
+          // the whole result, never cut: some clients read only the text
+          content: [{ type: 'text', text: JSON.stringify(out.data) }],
           structuredContent: out.data,
         };
       }

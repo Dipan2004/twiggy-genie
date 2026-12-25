@@ -59,6 +59,11 @@ const dish = z.strictObject({
   veg: z.boolean(),
   veg_type: z.enum(['veg', 'egg', 'nonveg']),
   jain_friendly: z.boolean(),
+  allergens_present: z
+    .array(z.string())
+    .describe(
+      'Allergens known to be in this dish. An empty list does not prove that the dish is free of allergens: an allergen the data does not cover is unknown, and unknown is blocked.',
+    ),
   spice_level: z.number().int(),
   prep_minutes: z.number().int(),
   rating: z.number(),

@@ -96,6 +96,14 @@ function refusal(r: Result) {
   return error;
 }
 
+/** The text of a success is the whole structured result as JSON, whatever its size. Returns its length. */
+function completeText(r: Result, label: string): number {
+  expect(r.isError, `${label} ${r.content[0]?.text.slice(0, 200)}`).toBeFalsy();
+  expect(r.content, label).toHaveLength(1);
+  expect(JSON.parse(r.content[0]!.text), label).toEqual(r.structuredContent);
+  return r.content[0]!.text.length;
+}
+
 describe.each(Object.keys(connectors))('%s client', (sdk) => {
   const session = async (token: string, f: (s: Session) => Promise<void>) => {
     const s = await connectors[sdk]!(token);
@@ -157,6 +165,30 @@ describe.each(Object.keys(connectors))('%s client', (sdk) => {
     expect(await orders()).toBe(before);
   });
 
+  it('a used confirmation id is refused after it expires, and the message names the order', async () => {
+    const before = await orders();
+    await session(await mint(), async (s) => {
+      await s.callTool('add_to_cart', { dish_id: await dish(SAFE) });
+      const { confirmation_id } = (await s.callTool('preview_order')).structuredContent as {
+        confirmation_id: string;
+      };
+      const { order_id } = (await s.callTool('place_order', { confirmation_id }))
+        .structuredContent as { order_id: string };
+      expect(
+        (await s.callTool('place_order', { confirmation_id })).structuredContent,
+      ).toMatchObject({ order_id, idempotent_replay: true });
+      await h.pool.query(
+        `UPDATE order_previews SET created_at = now() - interval '2 minutes', expires_at = now() - interval '1 minute'
+          WHERE id = (SELECT preview_id FROM orders WHERE id = $1)`,
+        [order_id],
+      );
+      const late = refusal(await s.callTool('place_order', { confirmation_id }));
+      expect(late).toMatchObject({ code: 'PREVIEW_EXPIRED', details: { order_id } });
+      expect(late.message).toContain(order_id);
+    });
+    expect(await orders()).toBe(before + 1);
+  });
+
   it('every tool: refused arguments come back as VALIDATION with the accepted keys', async () => {
     await session(await mint(), async (s) => {
       for (const name of TOOL_NAMES)
@@ -167,6 +199,24 @@ describe.each(Object.keys(connectors))('%s client', (sdk) => {
     });
   });
 
+  it('a search and every one of the 120 menus arrive as complete JSON text', async () => {
+    await session(await mint(), async (s) => {
+      for (const args of [{}, { include_ineligible: true, open_only: false, limit: 20 }])
+        expect(
+          completeText(await s.callTool('search_restaurants', args), JSON.stringify(args)),
+        ).toBeGreaterThan(4000);
+      const ids = (await h.pool.query('SELECT id FROM restaurants ORDER BY id')).rows;
+      expect(ids).toHaveLength(120);
+      let largest = 0;
+      for (const { id } of ids)
+        for (const include_ineligible of [false, true]) {
+          const r = await s.callTool('get_menu', { restaurant_id: id, include_ineligible });
+          largest = Math.max(largest, completeText(r, `${id} ${include_ineligible}`));
+        }
+      expect(largest).toBeGreaterThan(4000);
+    });
+  }, 120_000);
+
   it('every tool: a success still satisfies its declared output schema; another user is still refused', async () => {
     const id = await dish(SAFE);
     await session(await mint(), async (a) => {
@@ -174,6 +224,7 @@ describe.each(Object.keys(connectors))('%s client', (sdk) => {
         const r = await a.callTool(name, args);
         expect(r.isError, `${name} ${r.content[0]?.text}`).toBeFalsy();
         expect(TOOLS[name].output.parse(r.structuredContent), name).toEqual(r.structuredContent);
+        completeText(r, name);
         return r.structuredContent as Record<string, string>;
       };
       await ok('search_restaurants');
