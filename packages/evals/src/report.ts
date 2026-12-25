@@ -5,6 +5,8 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -394,8 +396,13 @@ export function assertFresh(dir: string): void {
   if (existsSync(dir) && readdirSync(dir).length)
     throw new Error(`${dir} is not empty; choose another --out (nothing is overwritten)`);
 }
+/** The old file or the new one, never half of it. */
+export function writeWhole(file: string, text: string): void {
+  writeFileSync(`${file}.tmp`, text);
+  renameSync(`${file}.tmp`, file);
+}
 const writeSummary = (dir: string, r: Report) => {
-  writeFileSync(join(dir, 'summary.json'), JSON.stringify(r, null, 2) + '\n');
+  writeWhole(join(dir, 'summary.json'), JSON.stringify(r, null, 2) + '\n');
   writeFileSync(join(dir, 'report.md'), scrub(renderMarkdown(r)));
 };
 
@@ -405,10 +412,21 @@ export function openRun(dir: string, meta: ReportMeta) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'run.json'), JSON.stringify({ schema: SCHEMA, meta }, null, 2) + '\n');
   writeFileSync(join(dir, 'traces.jsonl'), '');
-  return {
-    add: (c: StoredCase) => appendFileSync(join(dir, 'traces.jsonl'), line(scrubCase(c))),
-    finish: (r: Report) => writeSummary(dir, r),
-  };
+  return writerOf(dir);
+}
+const writerOf = (dir: string) => ({
+  add: (c: StoredCase) => {
+    rmSync(join(dir, 'summary.json'), { force: true }); // it no longer matches the traces; `finish` writes the next one
+    appendFileSync(join(dir, 'traces.jsonl'), line(scrubCase(c)));
+  },
+  finish: (r: Report) => writeSummary(dir, r),
+});
+/** Continue a stopped run: its finished cases, and the same writer. A line cut off by the stop is dropped. */
+export function reopenRun(dir: string) {
+  rmSync(join(dir, 'summary.json'), { force: true });
+  const { cases } = readRun(dir);
+  writeWhole(join(dir, 'traces.jsonl'), jsonl(cases));
+  return { cases, ...writerOf(dir) };
 }
 
 export function writeRun(dir: string, r: Report, cases: readonly StoredCase[]): void {

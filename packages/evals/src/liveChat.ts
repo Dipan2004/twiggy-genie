@@ -74,6 +74,41 @@ export function options(argv: string[]): Options {
   };
 }
 
+/** Stands in for the provider's network: records what would have been sent and answers "check". */
+export function checkFetch(header: string, key: string) {
+  const sent: {
+    url: string;
+    auth: boolean;
+    model: string;
+    tools: number;
+    max: number;
+    bytes: number;
+  }[] = [];
+  const local = (async (u: string | URL | Request, init?: RequestInit) => {
+    const body = String(init?.body);
+    const j = JSON.parse(body) as { model: string; tools?: unknown[]; max_tokens: number };
+    sent.push({
+      url: String(u),
+      auth: new Headers(init?.headers).get(header)?.includes(key) ?? false,
+      model: j.model,
+      tools: j.tools?.length ?? 0,
+      max: j.max_tokens,
+      bytes: Buffer.byteLength(body),
+    });
+    return Response.json({
+      id: 'check',
+      object: 'chat.completion',
+      created: 0,
+      model: j.model,
+      choices: [
+        { index: 0, message: { role: 'assistant', content: 'check' }, finish_reason: 'stop' },
+      ],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    });
+  }) as typeof fetch;
+  return { sent, local };
+}
+
 /**
  * The most a live run of these scenarios can send. Each scenario runs once, on the production chat route; a message that asks
  * for the preview is skipped when a card is on screen, a message can be answered by the server alone, and nothing is retried.
@@ -235,37 +270,7 @@ export async function main(
 
   const realFetch = globalThis.fetch;
   const pace = PACE_DEFAULTS[provider!];
-  const sent: {
-    url: string;
-    auth: boolean;
-    model: string;
-    tools: number;
-    max: number;
-    bytes: number;
-  }[] = [];
-  const local = (async (u: string | URL | Request, init?: RequestInit) => {
-    const body = String(init?.body);
-    const j = JSON.parse(body) as { model: string; tools?: unknown[]; max_tokens: number };
-    const h = new Headers(init?.headers);
-    sent.push({
-      url: String(u),
-      auth: h.get(spec.header ?? 'authorization')?.includes(env[spec.keyEnv]!.trim()) ?? false,
-      model: j.model,
-      tools: j.tools?.length ?? 0,
-      max: j.max_tokens,
-      bytes: Buffer.byteLength(body),
-    });
-    return Response.json({
-      id: 'check',
-      object: 'chat.completion',
-      created: 0,
-      model: j.model,
-      choices: [
-        { index: 0, message: { role: 'assistant', content: 'check' }, finish_reason: 'stop' },
-      ],
-      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-    });
-  }) as typeof fetch;
+  const { sent, local } = checkFetch(spec.header ?? 'authorization', env[spec.keyEnv]!.trim());
   const wire = o.live ? (pace ? pacedFetch(realFetch, new Pacer(pace)) : realFetch) : local;
   globalThis.fetch = budgetedFetch(wire, ledger, inrOf, cfg.maxOutputTokens);
 

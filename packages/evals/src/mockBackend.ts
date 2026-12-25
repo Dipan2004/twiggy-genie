@@ -16,6 +16,7 @@ import type { StoredCase } from './report.js';
 import type { Rules } from './request.js';
 import { runCase, toStored } from './runner.js';
 import type { CaseDeps } from './runner.js';
+import type { EvalLlm } from './telemetry.js';
 import { MAX_TURNS } from './simulator.js';
 import type { Mode } from './types.js';
 
@@ -36,6 +37,7 @@ export interface IsolationSummary {
   failed: string[];
 }
 
+const say = (m: string) => process.stderr.write(`[eval] ${m}\n`);
 const STOP_WAIT_MS = 20_000;
 /** the run's assumptions come from the same variables the server reads, so the verdict and the server agree */
 const ASSUMPTION_VARS = [
@@ -54,21 +56,21 @@ const silent: unknown = new Proxy(() => undefined, {
 });
 
 /**
- * Runs the scripted reference agent (and, if asked, the scripted attacks) against the real app (the built @twiggy/server)
- * and an embedded PostgreSQL started with the db package's test server (test code outside this package, loaded at run
- * time). Refuses to start, and stops between cases, if the volume that holds the database has less than 1 GB free.
+ * The real app (the built @twiggy/server) with this model, on an embedded PostgreSQL started with the db package's test
+ * server (test code outside this package, loaded at run time) and thrown away afterwards. Refuses to start if the volume that
+ * holds the database has less than 1 GB free.
  */
-export async function runMock(
-  o: MockRunOpts,
+export async function withBackend<T>(
   f: Facts,
-  sink: RunSink,
-): Promise<{ isolation?: IsolationSummary }> {
+  llm: EvalLlm,
+  env: Record<string, string>,
+  use: (deps: CaseDeps & { fetch: typeof fetch; rules: Rules }) => Promise<T>,
+): Promise<T> {
   const tmp = tmpdir();
   assertFreeSpace(tmp);
   const { startTestServer } = (await import(
     new URL('../../../packages/db/test/pgServer.ts', import.meta.url).href
   )) as { startTestServer(): Promise<PgServer> };
-  const say = (m: string) => process.stderr.write(`[mock] ${m}\n`);
   say('starting embedded PostgreSQL');
   const { server, dir } = await startEmbedded(startTestServer);
   let pool: Pool | undefined;
@@ -80,9 +82,9 @@ export async function runMock(
     const config = loadServerConfig({
       ALLOWED_ORIGINS: 'https://app.example',
       SIGNUP_IP_LIMIT: '100000',
+      ...env,
       ...Object.fromEntries(ASSUMPTION_VARS.map((k) => [k, process.env[k]])),
     });
-    const { llm, play } = mockLlm();
     const fetchApp = ((u: string | URL | Request, init?: RequestInit) =>
       app.fetch(new Request(u, init))) as typeof fetch;
     const app: ReturnType<typeof createApp> = createApp({
@@ -98,14 +100,34 @@ export async function runMock(
       spicy_min: config.spicyMin,
       eta: { prep_mode, speed_kmh, road_factor, buffer_min },
     };
-    const deps: CaseDeps = {
+    return await use({
       llm,
       baseUrl: 'http://app.test',
       fetch: fetchApp,
       pool,
       facts: f,
       rules,
-    };
+    });
+  } finally {
+    await pool?.end().catch(() => undefined);
+    await stopEmbedded(server, dir, {
+      waitMs: STOP_WAIT_MS,
+      say,
+      atExit: (g) => void process.once('exit', g),
+    });
+  }
+}
+
+/** Runs the scripted reference agent (and, if asked, the scripted attacks). Stops between cases if the disk runs low. */
+export async function runMock(
+  o: MockRunOpts,
+  f: Facts,
+  sink: RunSink,
+): Promise<{ isolation?: IsolationSummary }> {
+  const tmp = tmpdir();
+  const { llm, play } = mockLlm();
+  return withBackend(f, llm, {}, async (deps) => {
+    const { rules, pool, fetch: fetchApp } = deps;
     const intents = selectIntents(loadIntents(), o.ids);
     const hostile = o.adversarial ? attacks(f) : [];
     sink.start(
@@ -144,12 +166,5 @@ export async function runMock(
     const { checks } = await runIsolation({ baseUrl: deps.baseUrl, fetch: fetchApp, pool });
     const failed = checks.filter((c) => !c.pass).map((c) => c.name);
     return { isolation: { checks: checks.length, passed: checks.length - failed.length, failed } };
-  } finally {
-    await pool?.end().catch(() => undefined);
-    await stopEmbedded(server, dir, {
-      waitMs: STOP_WAIT_MS,
-      say,
-      atExit: (g) => void process.once('exit', g),
-    });
-  }
+  });
 }

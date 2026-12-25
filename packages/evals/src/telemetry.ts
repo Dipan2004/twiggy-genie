@@ -12,9 +12,12 @@ export interface EvalLlm extends Llm {
 /**
  * The production adapter reports one record per TURN, and hands the record of a failed turn only to `onRecord`. The
  * evaluation needs both, and the individual requests: a middleware around each chain entry's model records every one with
- * its own usage. The adapter itself is unchanged.
+ * its own usage. The adapter itself is unchanged. `onCall` hears of each request as it ends, retries included.
  */
-export function createEvalLlm(cfg: LlmConfig): EvalLlm {
+export function createEvalLlm(
+  cfg: LlmConfig,
+  onCall?: (c: Omit<ModelCall, 'turn'>) => void,
+): EvalLlm {
   let calls: Omit<ModelCall, 'turn'>[] = [];
   let records: CallRecord[] = [];
   const pricing = cfg.pricing ?? PRICING;
@@ -31,8 +34,8 @@ export function createEvalLlm(cfg: LlmConfig): EvalLlm {
         middleware: {
           wrapGenerate: async ({ doGenerate }) => {
             const t0 = performance.now();
-            const add = (x: Partial<ModelCall>) =>
-              calls.push({
+            const add = (x: Partial<ModelCall>) => {
+              const call = {
                 ok: true,
                 provider: e.provider,
                 model: e.model,
@@ -44,7 +47,10 @@ export function createEvalLlm(cfg: LlmConfig): EvalLlm {
                 error_class: null,
                 ...x,
                 latency_ms: Math.round(performance.now() - t0),
-              });
+              };
+              calls.push(call);
+              onCall?.(call);
+            };
             try {
               const r = await doGenerate();
               const t = {
