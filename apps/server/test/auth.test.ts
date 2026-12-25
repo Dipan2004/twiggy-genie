@@ -11,6 +11,7 @@ import {
   type Harness,
 } from './helpers.ts';
 import { sha256 } from '../src/auth/crypto.ts';
+import { createHasher, HashBusy, HashFailed } from '../src/auth/hasher.ts';
 import { mintAgentToken } from '../src/auth/store.ts';
 
 const eta = computeEta({
@@ -363,6 +364,39 @@ describe('signup rate limit', () => {
       for (let i = 0; i < 4; i++) codes.push((await go('203.0.113.9')).status);
       expect(codes).toEqual([201, 201, 201, 429]);
       expect((await go('203.0.113.10')).status).toBe(201);
+    } finally {
+      await hl.stop();
+    }
+  });
+
+  it.each([
+    ['one address', 'vercel', 'signup:ip:203.0.113.9'],
+    ['the shared bucket of unknown addresses', 'none', 'signup:unknown-ip'],
+  ])('%s: only a signup refused because hashing was busy is given back', async (_n, proxy, key) => {
+    const hasher = createHasher(1, 0);
+    const hl = await harness({ TRUST_PROXY: proxy }, undefined, { hasher });
+    try {
+      const go = async (body: unknown) => {
+        const r = await call(hl, 'POST', '/api/auth/signup', {
+          body,
+          headers: { 'x-vercel-forwarded-for': '203.0.113.9' },
+        });
+        const { rows } = await hl.pool.query(
+          'SELECT coalesce(sum(hits), 0)::int n FROM rate_limits WHERE key = $1',
+          [sha256(key).toString('hex')],
+        );
+        return [r.status, rows[0].n];
+      };
+      const taken = email();
+      expect(await go(goodSignup({ email: taken }))).toEqual([201, 1]);
+      hasher.hash = () => Promise.reject(new HashBusy('full'));
+      expect(await go(goodSignup({ email: email() }))).toEqual([429, 1]);
+      hasher.hash = () => Promise.reject(new HashFailed('crashed'));
+      expect(await go(goodSignup({ email: email() }))).toEqual([429, 1]);
+      expect(await go(goodSignup({ email: taken }))).toEqual([409, 2]);
+      expect(await go({})).toEqual([400, 3]);
+      hasher.hash = () => Promise.reject(new Error('something else'));
+      expect(await go(goodSignup({ email: email() }))).toEqual([500, 4]);
     } finally {
       await hl.stop();
     }

@@ -62,15 +62,10 @@ export function authRoutes(pool: Pool, config: ServerConfig, hasher: Hasher): Ho
 
   app.post('/signup', originCheck(config), async (c) => {
     const ip = ipOf(c);
-    const ok = ip
-      ? await allow(pool, `signup:ip:${ip}`, config.signupIpLimit, 3600)
-      : await allow(
-          pool,
-          'signup:unknown-ip',
-          config.signupIpLimit * UNKNOWN_IP_SIGNUP_FACTOR,
-          3600,
-        );
-    if (!ok) throw tooMany(undefined, 3600);
+    const key = ip ? `signup:ip:${ip}` : 'signup:unknown-ip';
+    const counted = await hit(pool, key, 3600);
+    if (counted.hits > config.signupIpLimit * (ip ? 1 : UNKNOWN_IP_SIGNUP_FACTOR))
+      throw tooMany(undefined, 3600);
     const input = parse(signupSchema, await readJson(c));
     input.city = await supportedCity(pool, input.city);
     // Cheap duplicate check first so duplicate-email spam never pays for a hash (the unique index still decides races).
@@ -80,7 +75,10 @@ export function authRoutes(pool: Pool, config: ServerConfig, hasher: Hasher): Ho
     try {
       user = await createHuman(pool, input, await hasher.hash(input.password));
     } catch (e) {
-      if (e instanceof HashBusy) throw busy();
+      if (e instanceof HashBusy) {
+        await refund(pool, key, counted); // saturation is not the user's failure; every other failed signup stays counted
+        throw busy();
+      }
       if (e instanceof EmailTaken)
         throw new HttpError(409, 'EMAIL_TAKEN', 'That email is already registered');
       throw e;
