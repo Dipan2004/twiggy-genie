@@ -447,7 +447,8 @@ interface PreviewRow {
   needs_over_budget_ok: boolean;
   needs_high_value_ok: boolean;
 }
-const PREVIEW_COLS = `id, cart_id, cart_version, fingerprint, status, expires_at <= now() AS past_expiry, total_inr,
+/** clock_timestamp(), not now() (the transaction's start): the call may have waited for the cart lock past the expiry. */
+const PREVIEW_COLS = `id, cart_id, cart_version, fingerprint, status, expires_at <= clock_timestamp() AS past_expiry, total_inr,
   profile_budget_inr, needs_over_budget_ok, needs_high_value_ok`;
 
 /** Why a preview that is not ACTIVE-and-live cannot be placed. */
@@ -585,7 +586,7 @@ export async function placeOrder(
         // 4. CAS: consume it, once, only if still ACTIVE and unexpired on the DB clock
         const cas = await tx.query(
           `UPDATE order_previews SET status = 'CONSUMED', consumed_at = now()
-            WHERE id = $1 AND user_id = $2 AND status = 'ACTIVE' AND expires_at > now() RETURNING id`,
+            WHERE id = $1 AND user_id = $2 AND status = 'ACTIVE' AND expires_at > clock_timestamp() RETURNING id`,
           [pv.id, userId],
         );
         if (cas.rowCount === 0) {
@@ -635,6 +636,14 @@ export async function placeOrder(
                 ? 'Remove the confirm_* flag the preview did not ask for and call place_order again.'
                 : 'The same confirmation_id stays valid until it expires; do not call preview_order again unless the cart changes.',
           });
+
+        // the user, dish and restaurant locks may also have been waited for: expired by now means no order, all rolled back
+        const late = await tx.query(
+          'SELECT 1 FROM order_previews WHERE id = $1 AND expires_at <= clock_timestamp()',
+          [pv.id],
+        );
+        if (late.rowCount)
+          throw notPlaceable({ status: 'ACTIVE', past_expiry: true }, deps.previewTtlSeconds);
 
         // 8. write the order (preview_id UNIQUE is the backstop), its items, the cart state and the first event
         const first = st.lines[0]!;
