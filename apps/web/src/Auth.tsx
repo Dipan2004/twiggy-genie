@@ -3,6 +3,8 @@ import { api, issuesByField, type Profile } from './api.ts';
 import { Field } from './ui.tsx';
 
 export const DIETS = ['any', 'veg', 'jain', 'eggetarian', 'nonveg'];
+/** The catalogue's cities, for the select only: the server decides. A test compares them with the dataset. */
+export const CITIES = ['Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Mumbai', 'Pune'];
 export const list = (s: string) =>
   s
     .split(',')
@@ -16,6 +18,30 @@ export const loose = (m: Record<string, string>, keys: string[]) =>
   Object.entries(m)
     .filter(([p]) => !keys.some((k) => p === k || p.startsWith(`${k}.`)))
     .map(([, v]) => v);
+
+/** A person without a supported city (an older account) sees no choice made for them. */
+export function CityField({ value, error }: { value?: string | null; error?: string | undefined }) {
+  return (
+    <Field label="City" error={error}>
+      {(p) => (
+        <select
+          {...p}
+          name="city"
+          required
+          defaultValue={value && CITIES.includes(value) ? value : ''}
+          autoComplete="address-level2"
+        >
+          <option value="" disabled>
+            Choose your city
+          </option>
+          {CITIES.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      )}
+    </Field>
+  );
+}
 
 export function Brand() {
   return (
@@ -42,7 +68,7 @@ export function Auth({ onDone }: { onDone: (u: Profile, csrf: string) => void })
           email: v('email'),
           password: v('password'),
           delivery_address: v('delivery_address'),
-          ...(v('city') ? { city: v('city') } : {}),
+          city: v('city'),
           diet: v('diet'),
           allergens: list(v('allergens')),
           ...(v('budget') ? { budget_inr: Number(v('budget')) } : {}),
@@ -126,9 +152,7 @@ export function Auth({ onDone }: { onDone: (u: Profile, csrf: string) => void })
                   />
                 )}
               </Field>
-              <Field label="City" error={errFor(fields, 'city')}>
-                {(p) => <input {...p} name="city" maxLength={80} autoComplete="address-level2" />}
-              </Field>
+              <CityField error={errFor(fields, 'city')} />
             </fieldset>
             <fieldset>
               <legend>Food preferences</legend>

@@ -16,6 +16,7 @@ import {
   refund,
   revokeSession,
   rotateCsrf,
+  supportedCity,
   upgradePasswordHash,
   type Hit,
 } from '../auth/store.js';
@@ -70,6 +71,7 @@ export function authRoutes(pool: Pool, config: ServerConfig, hasher: Hasher): Ho
         );
     if (!ok) throw tooMany(undefined, 3600);
     const input = parse(signupSchema, await readJson(c));
+    input.city = await supportedCity(pool, input.city);
     // Cheap duplicate check first so duplicate-email spam never pays for a hash (the unique index still decides races).
     if (await emailExists(pool, input.email))
       throw new HttpError(409, 'EMAIL_TAKEN', 'That email is already registered');

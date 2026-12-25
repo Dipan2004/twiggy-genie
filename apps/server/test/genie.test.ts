@@ -1068,7 +1068,7 @@ describe('recovering a cart that can no longer be ordered: Remove, Clear and "cl
     const u = await person(h);
     const conv = await addDish(u, IDLI);
     await addDish(u, LEMON, conv);
-    await put(u, { city: 'Kolkata' });
+    await put(u, { city: 'Mumbai' });
     expect((await cartOf(u)).items.map((i) => i.blocked_reasons)).toEqual([
       ['CITY_UNSUPPORTED'],
       ['CITY_UNSUPPORTED'],
@@ -1086,7 +1086,7 @@ describe('recovering a cart that can no longer be ordered: Remove, Clear and "cl
     const empty = await preview(u, conv);
     expect(empty.json).toMatchObject({ card: null, trace: [{ error_code: 'VALIDATION' }] });
 
-    // the rule itself is untouched: still nothing from Bengaluru for a Kolkata profile, and back home it works
+    // the rule itself is untouched: still nothing from Bengaluru for a Mumbai profile, and back home it works
     script = thenSay('add_to_cart', () => ({ dish_id: IDLI }), 'x');
     expect((await say(h, u, 'Add that.', conv)).json.trace[0].error_code).toBe('CITY_UNSUPPORTED');
     await put(u, { city: 'Bengaluru' });
@@ -1097,7 +1097,7 @@ describe('recovering a cart that can no longer be ordered: Remove, Clear and "cl
   it('moving away and back: the lines become orderable again without being touched', async () => {
     const u = await person(h);
     await addDish(u, IDLI);
-    await put(u, { city: 'Kolkata' });
+    await put(u, { city: 'Mumbai' });
     expect((await cartOf(u)).items[0]!.eligible).toBe(false);
     await put(u, { city: 'Bengaluru' });
     expect((await cartOf(u)).items[0]!.eligible).toBe(true);

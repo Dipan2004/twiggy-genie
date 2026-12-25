@@ -11,6 +11,7 @@ import {
   type Harness,
 } from './helpers.ts';
 import { sha256 } from '../src/auth/crypto.ts';
+import { mintAgentToken } from '../src/auth/store.ts';
 
 const eta = computeEta({
   prep_minutes: [25],
@@ -117,13 +118,18 @@ describe('signup: success', () => {
 
   it('accepts a 300-character address and optional fields omitted (diet defaults to any for a human)', async () => {
     const r = await call(h, 'POST', '/api/auth/signup', {
-      body: { email: email(), password: 'long enough pw!', delivery_address: 'x'.repeat(300) },
+      body: {
+        email: email(),
+        password: 'long enough pw!',
+        delivery_address: 'x'.repeat(300),
+        city: 'Pune',
+      },
     });
     expect(r.status).toBe(201);
     expect(r.json.user).toMatchObject({
       diet: 'any',
       allergens: [],
-      city: null,
+      city: 'Pune',
       budget_inr: null,
       home_lat: null,
     });
@@ -164,6 +170,92 @@ describe('signup: delivery address is mandatory for humans (P0-05)', () => {
         `INSERT INTO users (email, password_hash, is_eval, delivery_address) VALUES ('bypass@example.com', 'x', false, NULL)`,
       ),
     ).rejects.toThrow(/check constraint/i);
+  });
+});
+
+describe('a supported city is mandatory for humans (T18)', () => {
+  /** One tools/call over /mcp, as this user. */
+  const tool = async (token: string, name: string, args: unknown = {}) => {
+    const r = await call(h, 'POST', '/mcp', {
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-11-25',
+      },
+    });
+    const data = /^data: (.*)$/m.exec(r.text)?.[1] ?? r.text;
+    return JSON.parse(data).result;
+  };
+  const issue = (r: { json: { error: { issues: { path: string; message: string }[] } } }) =>
+    r.json.error.issues.find((i) => i.path === 'city')?.message;
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['empty', ''],
+    ['blank', '  \t '],
+    ['unknown', 'Kolkata'],
+    ['an alias we do not know', 'Bangalore'],
+    ['a LIKE pattern', 'Mumb%'],
+    ['number', 5],
+    ['array', ['Mumbai']],
+  ])('signup, %s => 400 naming the city field, and no user is created', async (_n, city) => {
+    const before = await userCount();
+    const r = await call(h, 'POST', '/api/auth/signup', {
+      body: goodSignup({ email: email(), city }),
+    });
+    expect(r.status).toBe(400);
+    expect(r.json.error.code).toBe('VALIDATION');
+    expect(issue(r)).toMatch(/city/);
+    expect(await userCount()).toBe(before);
+  });
+  it('an unknown city is answered with the cities of the catalogue', async () => {
+    const r = await call(h, 'POST', '/api/auth/signup', {
+      body: goodSignup({ email: email(), city: 'Kolkata' }),
+    });
+    for (const c of ['Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Mumbai', 'Pune'])
+      expect(issue(r)).toContain(c);
+  });
+  it('PUT changes the city to a supported one (catalogue spelling), and never clears it or stores another', async () => {
+    const s = await signup(h, { email: email() });
+    const put = (body: unknown) =>
+      call(h, 'PUT', '/api/profile', { cookie: s.sid, csrf: s.csrf, body });
+    expect((await put({ city: ' hyDERabad ' })).json.user.city).toBe('Hyderabad');
+    for (const city of [null, '', '   ', 'Kolkata', 5]) {
+      const r = await put({ city, budget_inr: 77 });
+      expect(r.status, JSON.stringify(city)).toBe(400);
+      expect(issue(r), JSON.stringify(city)).toMatch(/city/);
+    }
+    expect((await call(h, 'GET', '/api/profile', { cookie: s.sid })).json.user).toMatchObject({
+      city: 'Hyderabad',
+      budget_inr: 500, // the refused updates changed nothing else either
+    });
+  });
+  it('every newly signed-up user can preview an order in their city, whichever it is', async () => {
+    const cities = (await h.pool.query('SELECT DISTINCT city FROM restaurants ORDER BY city')).rows;
+    expect(cities).toHaveLength(6);
+    for (const { city } of cities) {
+      const s = await signup(h, {
+        email: email(),
+        city: city.toUpperCase(),
+        diet: 'any',
+        allergens: [],
+        budget_inr: undefined,
+      });
+      const { token } = await mintAgentToken(h.pool, s.id, 300);
+      const dish = (
+        await h.pool.query(
+          `SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+            WHERE r.city = $1 AND r.is_open ORDER BY d.id LIMIT 1`,
+          [city],
+        )
+      ).rows[0].id;
+      expect((await tool(token, 'add_to_cart', { dish_id: dish })).isError, city).toBeFalsy();
+      const p = await tool(token, 'preview_order');
+      expect(p.isError, `${city} ${p.content?.[0]?.text}`).toBeFalsy();
+      expect(p.structuredContent.confirmation_id, city).toMatch(/^tgc_/);
+    }
   });
 });
 

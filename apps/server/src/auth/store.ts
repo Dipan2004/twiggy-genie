@@ -4,6 +4,7 @@
  * Nothing here logs. Secrets (passwords, raw tokens, session ids) never leave the functions that handle them.
  */
 import { withTx, type Pool, type Tx } from '@twiggy/db';
+import { HttpError } from '../http.js';
 import type { ProfileUpdate, SignupInput } from '../schemas/profile.js';
 import { newSecret, newToken, sha256, TOKEN_RE, type TokenKind } from './crypto.js';
 
@@ -43,6 +44,19 @@ export async function canonicalCity(db: Db, city: string): Promise<string> {
   return rows[0]?.city ?? city;
 }
 
+/** The catalogue's spelling of a city humans may choose, or a 400 on the `city` field listing the supported ones. */
+export async function supportedCity(db: Db, city: string): Promise<string> {
+  const { rows } = await db.query<{ city: string }>(
+    'SELECT DISTINCT city FROM restaurants ORDER BY city',
+  );
+  const found = rows.find((r) => r.city.toLowerCase() === city.toLowerCase());
+  if (found) return found.city;
+  const message = `city must be one of ${rows.map((r) => r.city).join(', ')}`;
+  throw new HttpError(400, 'VALIDATION', 'Invalid request', {
+    issues: [{ path: 'city', message }],
+  });
+}
+
 export async function audit(
   db: Db,
   kind: string,
@@ -57,12 +71,12 @@ export async function audit(
 }
 
 // ───────────── humans ─────────────
+/** `input.city` must already have passed `supportedCity` (the route checks it before paying for the password hash). */
 export async function createHuman(
   pool: Pool,
   input: SignupInput,
   passwordHash: string,
 ): Promise<Profile> {
-  const city = input.city ? await canonicalCity(pool, input.city) : null;
   try {
     const { rows } = await pool.query<Profile>(
       `INSERT INTO users (email, display_name, password_hash, is_eval, diet, allergens, city, delivery_address, budget_inr, home_lat, home_lng)
@@ -73,7 +87,7 @@ export async function createHuman(
         passwordHash,
         input.diet ?? 'any',
         input.allergens ?? [],
-        city,
+        input.city,
         input.delivery_address,
         input.budget_inr ?? null,
         input.home_lat ?? null,
@@ -123,7 +137,7 @@ export async function updateProfile(
   const sets: string[] = [];
   const params: unknown[] = [id];
   const next = { ...patch };
-  if (typeof next.city === 'string') next.city = await canonicalCity(pool, next.city);
+  if (typeof next.city === 'string') next.city = await supportedCity(pool, next.city);
   for (const col of UPDATABLE) {
     if (next[col] === undefined) continue; // column names come from the fixed whitelist above, never from input
     params.push(next[col]);

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api, issuesByField, type Profile } from './api.ts';
-import { DIETS, errFor, list, loose } from './Auth.tsx';
+import { CityField, DIETS, errFor, list, loose } from './Auth.tsx';
 import { Field } from './ui.tsx';
 
 /** The delivery address can be changed to another valid address, never cleared (the field is required; the server enforces it). */
@@ -20,7 +20,7 @@ export function ProfileEditor({ user, onSaved }: { user: Profile; onSaved: (u: P
     try {
       const r = await api<{ user: Profile }>('PUT', '/api/profile', {
         delivery_address: v('delivery_address'),
-        ...(v('city') ? { city: v('city') } : {}),
+        city: v('city'),
         diet: v('diet'),
         allergens: list(v('allergens')),
         budget_inr: v('budget') ? Number(v('budget')) : null,
@@ -59,9 +59,7 @@ export function ProfileEditor({ user, onSaved }: { user: Profile; onSaved: (u: P
           />
         )}
       </Field>
-      <Field label="City" error={errFor(fields, 'city')}>
-        {(p) => <input {...p} name="city" maxLength={80} defaultValue={user.city ?? ''} />}
-      </Field>
+      <CityField value={user.city} error={errFor(fields, 'city')} />
       <Field label="Diet" error={errFor(fields, 'diet')}>
         {(p) => (
           <select {...p} name="diet" defaultValue={user.diet}>
