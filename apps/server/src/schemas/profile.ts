@@ -30,10 +30,11 @@ const address = z
       ),
   );
 
+/** Shape only. Which cities are supported is the catalogue's decision (`supportedCity` in auth/store.ts). */
 const city = z
-  .string()
+  .string('city is required and must be a supported city')
   .transform((s) => s.trim())
-  .pipe(z.string().min(1).max(MAX_CITY));
+  .pipe(z.string().min(1, 'city must not be blank').max(MAX_CITY));
 
 /** Canonical diet: the brief's four values plus documented aliases; anything else is a 400, never a default. */
 const diet = z.unknown().transform((v, ctx): Diet => {
@@ -89,7 +90,7 @@ export const signupSchema = z
     password,
     display_name: displayName.optional(),
     delivery_address: address, // required: missing, null, empty and blank are all 400
-    city: city.optional(),
+    city, // required: without one there is no delivery point, so no ETA and no order
     diet: diet.optional(),
     allergens: allergens.optional(),
     budget_inr: budget.optional(),
@@ -100,7 +101,7 @@ export const signupSchema = z
 
 export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(128) });
 
-/** Partial update. delivery_address may change but can never be null/empty; budget/lat/lng may be cleared with null. */
+/** Partial update. delivery_address and city may change but can never be null/empty; budget/lat/lng may be cleared with null. */
 export const profileUpdateSchema = z
   .strictObject({
     display_name: displayName.optional(),

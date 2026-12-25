@@ -4,7 +4,9 @@
  * Nothing here logs. Secrets (passwords, raw tokens, session ids) never leave the functions that handle them.
  */
 import { withTx, type Pool, type Tx } from '@twiggy/db';
+import { HttpError } from '../http.js';
 import type { ProfileUpdate, SignupInput } from '../schemas/profile.js';
+import { restrictionScopes, type Restrictions } from './restrictions.js';
 import { newSecret, newToken, sha256, TOKEN_RE, type TokenKind } from './crypto.js';
 
 type Db = Pool | Tx;
@@ -43,6 +45,19 @@ export async function canonicalCity(db: Db, city: string): Promise<string> {
   return rows[0]?.city ?? city;
 }
 
+/** The catalogue's spelling of a city humans may choose, or a 400 on the `city` field listing the supported ones. */
+export async function supportedCity(db: Db, city: string): Promise<string> {
+  const { rows } = await db.query<{ city: string }>(
+    'SELECT DISTINCT city FROM restaurants ORDER BY city',
+  );
+  const found = rows.find((r) => r.city.toLowerCase() === city.toLowerCase());
+  if (found) return found.city;
+  const message = `city must be one of ${rows.map((r) => r.city).join(', ')}`;
+  throw new HttpError(400, 'VALIDATION', 'Invalid request', {
+    issues: [{ path: 'city', message }],
+  });
+}
+
 export async function audit(
   db: Db,
   kind: string,
@@ -57,12 +72,12 @@ export async function audit(
 }
 
 // ───────────── humans ─────────────
+/** `input.city` must already have passed `supportedCity` (the route checks it before paying for the password hash). */
 export async function createHuman(
   pool: Pool,
   input: SignupInput,
   passwordHash: string,
 ): Promise<Profile> {
-  const city = input.city ? await canonicalCity(pool, input.city) : null;
   try {
     const { rows } = await pool.query<Profile>(
       `INSERT INTO users (email, display_name, password_hash, is_eval, diet, allergens, city, delivery_address, budget_inr, home_lat, home_lng)
@@ -73,7 +88,7 @@ export async function createHuman(
         passwordHash,
         input.diet ?? 'any',
         input.allergens ?? [],
-        city,
+        input.city,
         input.delivery_address,
         input.budget_inr ?? null,
         input.home_lat ?? null,
@@ -123,7 +138,7 @@ export async function updateProfile(
   const sets: string[] = [];
   const params: unknown[] = [id];
   const next = { ...patch };
-  if (typeof next.city === 'string') next.city = await canonicalCity(pool, next.city);
+  if (typeof next.city === 'string') next.city = await supportedCity(pool, next.city);
   for (const col of UPDATABLE) {
     if (next[col] === undefined) continue; // column names come from the fixed whitelist above, never from input
     params.push(next[col]);
@@ -234,17 +249,22 @@ export async function findBearer(pool: Pool, raw: string): Promise<BearerAuth | 
   return toAuth(t);
 }
 
-/** A short-lived `agent` token for ONE Genie turn: the agent calls /mcp as the user, nothing more. Revoke it when the turn ends. */
+/**
+ * A short-lived `agent` token for ONE Genie turn: the agent calls /mcp as the user, nothing more. Revoke it when the turn ends.
+ * `restrictions` are only stored in the scopes for now; no tool reads them yet (see restrictions.ts).
+ */
 export async function mintAgentToken(
   db: Db,
   userId: string,
   ttlSeconds: number,
+  restrictions?: Restrictions,
 ): Promise<{ token: string; id: string }> {
+  const scopes = ['mcp:tools', ...(restrictions ? restrictionScopes(restrictions) : [])];
   const { token, hash } = newToken('agent');
   const { rows } = await db.query<{ id: string }>(
-    `INSERT INTO api_tokens (user_id, kind, token_hash, label, expires_at)
-     VALUES ($1, 'agent', $2, 'genie-turn', now() + make_interval(secs => $3)) RETURNING id`,
-    [userId, hash, ttlSeconds],
+    `INSERT INTO api_tokens (user_id, kind, token_hash, label, scopes, expires_at)
+     VALUES ($1, 'agent', $2, 'genie-turn', $4, now() + make_interval(secs => $3)) RETURNING id`,
+    [userId, hash, ttlSeconds, scopes],
   );
   return { token, id: rows[0]!.id };
 }
@@ -252,6 +272,68 @@ export async function revokeToken(db: Db, id: string): Promise<void> {
   await db.query('UPDATE api_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL', [
     id,
   ]);
+}
+
+// ───────────── a person's own MCP tokens (T11) ─────────────
+export interface McpToken {
+  id: string;
+  label: string | null;
+  created_at: Date;
+  expires_at: Date;
+}
+const ACTIVE_MCP = `user_id = $1 AND kind = 'mcp' AND revoked_at IS NULL AND expires_at > now()`;
+
+/** The only time the raw token leaves the server. Null when the user already has `max` active ones. */
+export async function createMcpToken(
+  pool: Pool,
+  userId: string,
+  label: string | null,
+  ttlDays: number,
+  max: number,
+): Promise<(McpToken & { token: string }) | null> {
+  const { token, hash } = newToken('mcp');
+  return withTx(
+    async (tx) => {
+      // one creation at a time per user, so parallel requests cannot pass the cap; other writes of this user do not wait
+      await tx.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [userId]);
+      const { rows: n } = await tx.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM api_tokens WHERE ${ACTIVE_MCP}`,
+        [userId],
+      );
+      if (n[0]!.n >= max) return null;
+      const { rows } = await tx.query<McpToken>(
+        `INSERT INTO api_tokens (user_id, kind, token_hash, label, expires_at)
+         VALUES ($1, 'mcp', $2, $3, now() + make_interval(days => $4))
+         RETURNING id, label, created_at, expires_at`,
+        [userId, hash, label, ttlDays],
+      );
+      await audit(tx, 'token_minted', userId, { token_id: rows[0]!.id });
+      return { ...rows[0]!, token };
+    },
+    { pool },
+  );
+}
+
+/** Active ones only, newest first. */
+export async function listMcpTokens(
+  db: Db,
+  userId: string,
+): Promise<(McpToken & { last_used_at: Date | null })[]> {
+  const { rows } = await db.query<McpToken & { last_used_at: Date | null }>(
+    `SELECT id, label, created_at, last_used_at, expires_at FROM api_tokens
+     WHERE ${ACTIVE_MCP} ORDER BY created_at DESC, id`,
+    [userId],
+  );
+  return rows;
+}
+
+/** False when this user has no such active token. The next /mcp call already sees it: `findBearer` reads the row each time. */
+export async function revokeMcpToken(db: Db, userId: string, id: string): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `UPDATE api_tokens SET revoked_at = now() WHERE id = $2 AND ${ACTIVE_MCP}`,
+    [userId, id],
+  );
+  return rowCount === 1;
 }
 
 // ───────────── eval users ─────────────
