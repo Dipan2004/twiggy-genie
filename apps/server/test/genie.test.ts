@@ -2043,6 +2043,62 @@ describe('T16 web plane: cookie-only read routes, history, results, streaming, b
     script = () => ({ text: 'fast' });
     expect((await say(hb, b, 'again')).status).toBe(200); // slot released
   });
+
+  it('a turn waits for the slot; when 8 already wait, the next is refused at once', async () => {
+    const people = await Promise.all(Array.from({ length: 10 }, () => person(hb)));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    script = async () => {
+      calls++;
+      await gate;
+      return { text: 'answered' };
+    };
+    const all = people.map((u) => say(hb, u, 'hello'));
+    const refused = await Promise.race(all);
+    expect(refused).toMatchObject({ status: 503, json: { error: { code: 'BUSY' } } });
+    await expect.poll(() => calls).toBe(1); // one turn runs ...
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls).toBe(1); // ... and nobody who waits reaches the model
+    release();
+    const statuses = (await Promise.all(all)).map((r) => r.status).sort();
+    expect(statuses).toEqual([...Array<number>(9).fill(200), 503]);
+    expect(calls).toBe(9);
+  });
+
+  it('the daily budget is checked after the wait: a turn that waited past it is refused and frees the slot', async () => {
+    const [a, b] = [await person(hb), await person(hb)];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    script = async () => {
+      await gate;
+      return { text: 'slow answer' };
+    };
+    const first = say(hb, a, 'hello');
+    await new Promise((r) => setTimeout(r, 400));
+    const second = say(hb, b, 'hello too');
+    await new Promise((r) => setTimeout(r, 400));
+    const spend = (paise: number) =>
+      q(
+        hb,
+        `INSERT INTO rate_limits (key, window_start, hits) VALUES ('genie:llm_spend_paise', date_trunc('day', now()), $1)
+         ON CONFLICT (key, window_start) DO UPDATE SET hits = rate_limits.hits + $1`,
+        [paise],
+      );
+    await spend(1_000_000);
+    try {
+      release();
+      expect((await first).status).toBe(200);
+      expect(await second).toMatchObject({
+        status: 429,
+        json: { error: { code: 'DEMO_BUDGET_REACHED' } },
+      });
+    } finally {
+      await spend(-1_000_000);
+    }
+    script = () => ({ text: 'fast' });
+    expect((await say(hb, b, 'again')).status).toBe(200);
+  });
 });
 
 describe('T16 the browser never receives a raw confirmation id', () => {
