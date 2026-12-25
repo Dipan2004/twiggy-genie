@@ -7,6 +7,7 @@
 import { isDbTimeout, writeToolAudit, type Pool } from '@twiggy/db';
 import type { Logger } from 'pino';
 import type { z } from 'zod';
+import { hasNul, NUL_REFUSED } from '../http.js';
 import { argsHash, redactArgs, scrubTokens } from './audit.js';
 import {
   busyError,
@@ -121,7 +122,10 @@ const scrub = (m: string): string =>
     .slice(0, 300);
 
 /** Validation failure => VALIDATION that lists the accepted keys. Issue messages carry paths and unknown key names, never the supplied values. */
-function validationBody(name: ToolName, error: z.ZodError): ToolErrorBody {
+function validationBody(
+  name: ToolName,
+  issues: readonly { path: PropertyKey[]; message: string }[],
+): ToolErrorBody {
   const accepted = Object.keys((TOOLS[name].input as unknown as z.ZodObject).shape);
   return {
     code: 'VALIDATION',
@@ -130,7 +134,7 @@ function validationBody(name: ToolName, error: z.ZodError): ToolErrorBody {
     suggestion: 'Fix the arguments listed in details.issues and call again.',
     details: {
       accepted_keys: accepted,
-      issues: error.issues
+      issues: issues
         .slice(0, 10)
         .map((i) => ({ path: scrubTokens(i.path.join('.')), message: scrubTokens(i.message) })),
     },
@@ -152,10 +156,13 @@ export async function run(
   const t0 = performance.now();
   let result: Record<string, unknown>;
   let error: ToolErrorBody | null = null;
+  const nul = hasNul(rawArgs);
   try {
     const parsed = TOOLS[name].input.safeParse(rawArgs ?? {});
-    if (!parsed.success) {
-      error = validationBody(name, parsed.error);
+    if (nul) {
+      error = validationBody(name, [{ path: [], message: NUL_REFUSED }]);
+    } else if (!parsed.success) {
+      error = validationBody(name, parsed.error.issues);
     } else {
       const handler = deps.handlers[name] as (i: unknown, c: ToolContext) => Promise<unknown>;
       const out = TOOLS[name].output.safeParse(await handler(parsed.data, ctx));
@@ -190,9 +197,9 @@ export async function run(
       userId: ctx.userId,
       tokenId: ctx.tokenId,
       tool: name,
-      requestId: typeof rid === 'string' ? scrubTokens(rid).slice(0, 80) : null,
+      requestId: typeof rid === 'string' && !nul ? scrubTokens(rid).slice(0, 80) : null,
       argsHash: argsHash(rawArgs),
-      argsRedacted: redactArgs(rawArgs),
+      argsRedacted: nul ? { refused: 'NUL' } : redactArgs(rawArgs), // the audit cannot store one either
       outcome: error ? 'error' : 'ok',
       errorCode: error?.code ?? null,
       latencyMs: performance.now() - t0,

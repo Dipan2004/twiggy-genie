@@ -23,7 +23,20 @@ export const errorBody = (code: string, message: string, extra: Record<string, u
 
 export const MAX_JSON_BYTES = 16 * 1024;
 
-/** Reads at most MAX_JSON_BYTES (also when chunked), requires application/json, parses; throws HttpError. */
+export const NUL_REFUSED = 'text must not contain a NUL character';
+
+/** A NUL character anywhere in parsed JSON, keys included. PostgreSQL cannot store one. No recursion: a client sets the depth. */
+export function hasNul(json: unknown): boolean {
+  const todo = [json];
+  for (const v of todo) {
+    if (typeof v === 'string') {
+      if (v.includes('\0')) return true;
+    } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) todo.push(k, x);
+  }
+  return false;
+}
+
+/** Reads at most MAX_JSON_BYTES (also when chunked), requires application/json, parses, refuses NUL; throws HttpError. */
 export async function readJson(c: Context): Promise<unknown> {
   if (!(c.req.header('content-type') ?? '').toLowerCase().startsWith('application/json'))
     throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Content-Type must be application/json');
@@ -44,11 +57,21 @@ export async function readJson(c: Context): Promise<unknown> {
     }
     chunks.push(value);
   }
+  let json: unknown;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
     throw new HttpError(400, 'INVALID_JSON', 'Request body is not valid JSON');
   }
+  if (hasNul(json))
+    throw new HttpError(400, 'VALIDATION', 'Invalid request', {
+      // names the field when its name is a plain one, never anything else that was sent
+      issues: Object.entries(json as object)
+        .filter(([k, v]) => /^[a-z_]{1,40}$/.test(k) && hasNul(v))
+        .slice(0, 20)
+        .map(([path]) => ({ path, message: NUL_REFUSED })),
+    });
+  return json;
 }
 
 /** Parse with a Zod schema; the 400 lists paths and messages, never the submitted values. */
