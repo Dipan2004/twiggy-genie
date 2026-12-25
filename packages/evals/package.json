@@ -10,6 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@twiggy/core": "workspace:*",
+    "@twiggy/db": "workspace:*",
     "@twiggy/llm": "workspace:*",
     "@twiggy/server": "workspace:*",
     "ai": "7.1.18"

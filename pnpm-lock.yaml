@@ -322,6 +322,12 @@ importers:
 
   packages/evals:
     dependencies:
+      '@twiggy/core':
+        specifier: workspace:*
+        version: link:../core
+      '@twiggy/db':
+        specifier: workspace:*
+        version: link:../db
       '@twiggy/llm':
         specifier: workspace:*
         version: link:../llm
