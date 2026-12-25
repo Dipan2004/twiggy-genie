@@ -270,7 +270,9 @@ export async function runAgentTurn(d: {
           if (ok && t.name === 'get_menu') menu = body;
           if (ok && t.name === 'preview_order') previews.push(body);
           if (ok && t.name === 'place_order') orders.push(body);
-          return body;
+          return t.name === 'search_restaurants' || t.name === 'get_menu'
+            ? withoutEtaBasis(body)
+            : body;
         },
       });
     }
@@ -325,6 +327,10 @@ export function withReply(messages: ModelMessage[], text: string): ModelMessage[
   });
   return [...rest, { role: 'assistant', content: [{ type: 'text', text }] }];
 }
+
+/** How each ETA was worked out: long, once per dish, and no use to the model, which has `eta_minutes`. */
+const withoutEtaBasis = (body: Record<string, unknown>): Record<string, unknown> =>
+  JSON.parse(JSON.stringify(body, (k, v: unknown) => (k === 'eta_basis' ? undefined : v)));
 
 const safeJson = (s: string): unknown => {
   try {

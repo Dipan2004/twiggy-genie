@@ -1938,6 +1938,49 @@ describe('T16 web plane: cookie-only read routes, history, results, streaming, b
     expect(JSON.stringify(res)).not.toContain('"description"');
   });
 
+  it('the model gets search and menu results without the ETA working; the result cards and /mcp still have what they had', async () => {
+    const u = await person(h);
+    const menuOf = (c: Ctx) => /restaurant_id\\?":\\?"(R\d+)/.exec(c.seen)![1];
+    let seen = '';
+    script = (c) => {
+      seen = c.seen;
+      return c.step === 0
+        ? { tool: 'search_restaurants', args: {} }
+        : c.step === 1
+          ? { tool: 'get_menu', args: { restaurant_id: menuOf(c) } }
+          : { text: 'Found some.' };
+    };
+    const r = await say(h, u, 'what is there?');
+    expect(r.json.trace).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(seen).toContain('eta_minutes');
+    expect(seen).not.toContain('eta_basis');
+    expect(r.json.results.restaurants[0].eta_minutes).toEqual(expect.any(Number));
+    expect(r.json.results.menu.dishes[0].eta_minutes).toEqual(expect.any(Number));
+
+    // the same default search through /mcp, as any other client gets it
+    const { token } = await mintAgentToken(h.pool, u.id, 60);
+    const client = new Client({ name: 'other', version: '1' });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(h.config.genieMcpUrl), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+        fetch: ((x: string, i?: RequestInit) => h.app.fetch(new Request(x, i))) as typeof fetch,
+      }),
+    );
+    const full = JSON.stringify(
+      (await client.callTool({ name: 'search_restaurants', arguments: {} })).structuredContent,
+    );
+    await client.close();
+    expect(full).toContain('eta_basis');
+    const [stored] = await q(
+      h,
+      `SELECT content -> 0 -> 'output' -> 'value' AS v FROM messages
+       WHERE conversation_id = $1 AND role = 'tool' ORDER BY id LIMIT 1`,
+      [r.json.conversation_id],
+    );
+    const slim = JSON.stringify(stored.v);
+    expect(slim.length).toBeLessThan(full.length);
+  });
+
   it('Accept: text/event-stream streams tool events, then done with the same body as JSON mode', async () => {
     const u = await person(h);
     script = thenSay('search_restaurants', () => ({ query: 'dosa' }), 'Found some.');
