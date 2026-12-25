@@ -2,6 +2,9 @@
 import { createHash } from 'node:crypto';
 
 const SECRET_KEY = /token|cookie|authorization|secret|password|credential|confirmation/i;
+/** Our bearer tokens and confirmation ids, wherever they stand in a text. Apply before cutting: half a token is not redacted. */
+export const scrubTokens = (s: string): string =>
+  s.replace(/(tg_(mcp|eval|agent)|tgc)_[A-Za-z0-9_-]+/g, '[token]');
 const MAX_STRING = 200;
 const MAX_SERIALIZED = 2000;
 
@@ -22,7 +25,10 @@ export const argsHash = (args: unknown): Buffer =>
     .digest();
 
 const redactValue = (v: unknown, depth: number): unknown => {
-  if (typeof v === 'string') return v.length > MAX_STRING ? `${v.slice(0, MAX_STRING)}…` : v;
+  if (typeof v === 'string') {
+    const s = scrubTokens(v);
+    return s.length > MAX_STRING ? `${s.slice(0, MAX_STRING)}…` : s;
+  }
   if (v === null || typeof v === 'number' || typeof v === 'boolean') return v;
   if (depth >= 3) return '[nested]';
   if (Array.isArray(v)) return v.slice(0, 20).map((x) => redactValue(x, depth + 1));
@@ -31,14 +37,14 @@ const redactValue = (v: unknown, depth: number): unknown => {
       Object.entries(v as Record<string, unknown>)
         .slice(0, 30)
         .map(([k, x]) => [
-          k.slice(0, 60),
+          scrubTokens(k).slice(0, 60),
           SECRET_KEY.test(k) ? '[redacted]' : redactValue(x, depth + 1),
         ]),
     );
   return '[unsupported]';
 };
 
-/** Secret-looking keys are replaced, long strings truncated, and anything still over 2 KB collapses to its key names. */
+/** Values under secret-looking keys and every token are replaced, long strings truncated, and anything still over 2 KB collapses to its key names. */
 export function redactArgs(args: unknown): Record<string, unknown> {
   const r = redactValue(args ?? {}, 0);
   const obj =
