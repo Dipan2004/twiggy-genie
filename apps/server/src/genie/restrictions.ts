@@ -411,7 +411,7 @@ export const isSaveQuestion = (text: string): boolean =>
 const SAVE =
   /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|please)[ ,.!]+)*save (?:(?:it|this|that|them|these|both|all)(?: (?:to|in|on) (?:my |the )?profile)?|(?:to|in|on) (?:my |the )?profile)(?:[ ,]+please)?[.! ]*$/;
 const NO =
-  /^(?:no|nope|nah|no,? thanks|no,? thank you|not now|(?:no[ ,.]+)?(?:don'?t|do not)(?: save(?: (?:it|this|that))?)?(?: (?:to|in|on) (?:my |the )?profile)?)(?:[ ,]+please)?[.! ]*$/;
+  /^(?:no|nahi|nahin|(?:save )?mat kar(?:o|na)|nope|nah|no,? thanks|no,? thank you|not now|(?:no[ ,.]+)?(?:don'?t|do not)(?: save(?: (?:it|this|that))?)?(?: (?:to|in|on) (?:my |the )?profile)?)(?:[ ,]+please)?[.! ]*$/;
 /**
  * The answer to the save question. 'save' and 'dont' name it; 'yes' and 'no' are bare, so they count only right after the
  * question. A yes that speaks of an order's total or limits is about the order.
