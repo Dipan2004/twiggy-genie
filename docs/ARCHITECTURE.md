@@ -44,6 +44,7 @@ Properties: one service layer so no adapter can bypass policy; the agent has no 
 - **Allergen eligibility:** per (dish, allergen) PRESENT/ABSENT/UNKNOWN; eligible iff every profile allergen is ABSENT; uncovered allergens block everything.
 - **Budget:** `effective_cap = L2 ?? L1`; `total ≤ cap` always; no flag overrides it; L2 > L1 and total > ₹2,000 each need an explicit confirmation flag that the preview itself demands.
 - **Order protocol:** `preview_order` (lock cart → revalidate → caps → supersede old preview → insert preview) then `place_order` (lock cart → CAS `ACTIVE→CONSUMED` with `expires_at > now()` → compare version + fingerprint → revalidate → insert order). Failures roll back and leave the preview ACTIVE. Fingerprint includes the delivery address and delivery point.
+- **Genie order:** the human's own message or Approve click → the server stores an approval for one live preview → only then does the runtime pass `place_order` to `/mcp`. Details under T15 below.
 - **Delivery location:** from the authenticated profile (lat/lng, else city centroid). Human signup requires a valid address; authenticated profile updates can change it, but not clear it. Eval-token users may have NULL for address. The address text is displayed and snapshotted but not geocoded, and never an MCP input.
 - **ETA:** `prep(max) + haversine × road_factor / speed × 60 + buffer`, all configurable, echoed as `eta_basis`.
 
@@ -64,7 +65,7 @@ Properties: one service layer so no adapter can bypass policy; the agent has no 
 | Host | **Render (free) + Neon (free)**, one Node process, with an external monitor on `/healthz`. Prepared in T18, **not yet deployed**. HANDOFF §10 listed Vercel first and this pair second; the owner chose this pair for T18. It runs the app unchanged, and a chat turn may take up to 120 s, which a normal server allows. The app stays a pure `fetch(Request)->Response` Hono app, so Vercel remains possible. Steps and limits: `docs/DEPLOYMENT.md` | Clean Linux build and start, acceptance suites against that process (`docs/DEVIATIONS.md`, T18) |
 | DB driver | `pg` on Node hosts; `@neondatabase/serverless` WebSocket `Pool` on Vercel; both behind `createPool`; interactive transactions via `withTx` only. Neon driver verified through a local ws bridge, **not** against Neon | `packages/db/test/neon.test.ts` (4 tests), `apps/server/spike/test/db.test.ts` |
 | MCP SDK variant / transport | **SDK v2**: `@modelcontextprotocol/server` 2.6.0 `createMcpHandler` (one factory serves BOTH eras: modern 2026-07-28 and legacy 2025 via its stateless fallback), behind Hono 4 with bearer auth; clients `@modelcontextprotocol/client` 2.6.0. v1 (`@modelcontextprotocol/sdk` 1.32.3, legacy only) kept as the isolated baseline in `apps/server/spike/` | `apps/server/spike-v2/test/both-eras.test.ts` (40 tests), v1 spike (49 tests), Inspector CLI on both |
-| Primary LLM | _filled by T14_ | |
+| Primary LLM | **Sarvam 105B** (`sarvam-v2:sarvam-105b`), **provisional**. It is not benchmark-qualified and not safety-certified: no candidate passed every T14 gate, and this one made 8 unapproved `place_order` calls and chose the correct tool in 49 of 58 cases. Those calls were made in the benchmark, which has no approval check; in the Genie the server refuses them. Safety rests on the server, not on the model. `LLM_CHAIN` selects the model and no code depends on this one | `docs/EVALS-sarvam.md`, `docs/EVALS-live.md`, A84 |
 
 ### T05 findings (MCP transport + hosting spike; code in `apps/server/spike/`, temporary)
 
@@ -192,10 +193,39 @@ No leftover postgres/node processes or temp dirs after any run.
 ## T12 acceptance suites
 - `tests/submission` (39 rows) and `tests/extended` (19 rows) implement `P0-TESTS.md` over HTTP only. A test name starts with its row id (`P0-27 …`); `pnpm p0:status` lists every row as implemented, pending (`it.todo`) or MISSING, and fails on a missing row.
 - Target: `BASE_URL` (and `DATABASE_URL` for [DB] rows), else a disposable local deployment started by `tests/helpers/globalSetup.ts` (`apps/server/test/localTarget.ts`).
-- Pending on purpose: Genie rows (P0-44..49), eval rows (P0-50, P0-51), SSE (P0-43, not built), and the manual cold-start measurement (P0-52, T18).
+- Pending on purpose: the live run of 25 intents (P0-50), SSE (P0-43, not built), and the manual cold-start measurement (P0-52). The Genie rows (P0-44..49) and P0-51 are covered by in-process tests, not by these suites.
 
 ## T13 provider adapter
 - `createLlm(config)` wraps AI SDK 7 `generateText` / `streamText`. The chain (`LLM_CHAIN`, explicit and ordered) is the only source of models; they are built on first use, so an unused entry never needs a key.
 - One `CallRecord` per call (success or failure): provider, model, input / output / reasoning / cached tokens, latency, attempts, retries, `fallback_events`, `contaminated`, list and billed cost in INR, pricing version, `max_output_tokens`. `onRecord` receives every record.
 - Retry and fallback are the adapter's own (the SDK's retries are off), so retries are counted exactly and the closed fallback list (A54) is enforced in one place. Auth errors and anything off the list are surfaced.
 - Not run against a live provider in T13; T14 does that.
+
+## T15 Genie chat (code in `apps/server/src/routes/chat.ts` and `apps/server/src/genie/`)
+```
+browser ─ POST /api/chat (session cookie, CSRF header, Origin check)
+   ▼
+chat route:  lock the conversation → read a spending limit → decide whether this message is an approval → store both
+   ▼
+agent runtime (no database handle, at most 8 model steps)  ⇄  model
+   ▼  bearer: a token for this user and this turn only
+POST /mcp ─ the same eight tools, checks and transactions as for any other client
+```
+- **The model proposes, the server decides.** The runtime discards `confirm_*` flags, spending caps and request ids written by the model and uses the server's own values.
+- **Spending limits** are read from the human's words before the model runs. If a limit is unclear, the server asks, and blocks previews, approvals and orders in the chat until it is answered (A73, A74).
+- **Approval boundary.** An approval is a database row created only by the chat route, from the human's raw message (a short, plain yes) or the Approve click. It refers to one preview, which must be the latest one shown, still active, unexpired and made for the current cart. A cart change or a new preview voids it. Going over the profile budget or above the high-value threshold needs its own explicit acknowledgement. Without a matching approval the runtime answers `APPROVAL_REQUIRED` and `place_order` never reaches `/mcp`.
+- **Where the boundary ends.** This check lives in Genie. `/mcp` itself requires a valid confirmation id and enforces every policy rule, but it cannot tell whether a human agreed. Other MCP clients must ask their own user.
+- **Streaming.** Tool activity is streamed to the page as it happens; the model's text arrives when the turn is complete.
+- **Cost and load.** A message count per user, a daily spending stop for the whole service and a limit on concurrent turns (A59, A60). The spending stop is checked before a turn, so one turn can pass it.
+
+## T17 evaluation (code in `packages/evals/`)
+| Path | Model | What it answers |
+|---|---|---|
+| `pnpm eval` | scripted, free | Do the server, the agent runtime and the safeguards work together? 40 intents in two modes; `--adversarial` adds 49 attacks on two routes (`/mcp` with a test approval stand-in, and the production chat) and cross-user checks |
+| `packages/evals/dist/liveChat.js --live` | real, paid | How does a real model behave in 14 fixed scenarios through the production chat? |
+| `pnpm bench:provider -- --live` | real, may be paid | Does a model use the tools correctly on its own, without the Genie's safeguards? |
+
+- **Independent judge.** The oracle reads the dataset files itself and imports no server, core or database code. It judges the tool trace and the database, never the model's own account.
+- **The user is simulated by rules**, not by a model, so a run can be repeated.
+- **Paid runs are opt-in**: they need `--live` and a total budget, and the worst-case cost of each request is reserved before it is sent. `pnpm eval --live` prints an estimate and makes no call.
+- **Limits.** The scripted agent uses the oracle's own dish selection, so its success rate says nothing about a real model. A live evaluation of the 25 intents has not been run, and `pnpm eval` cannot run one yet. Results: README, `docs/EVALS-live.md`.

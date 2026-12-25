@@ -1,6 +1,6 @@
 # Twiggy Genie — Implementation Handoff (final architecture)
 
-Audience: Codex (implementer) and Dipan (owner). Date: 2026-12-22. Submission: **2026-12-27**.
+Audience: the implementing coding assistant (Claude Code) and Dipan (owner). Date: 2026-12-22. Submission: **2026-12-27**.
 This replaces the open questions of `Twiggy-Genie-Architecture-Review-v2.md`. It is **not** a new architecture. Section 13 lists the only deltas, each caused by a concrete inconsistency or a new constraint.
 
 ## 0. Authority order (when documents disagree)

@@ -1,5 +1,7 @@
 # CODEX_INSTRUCTIONS — how to start and how to work
 
+Written during planning for any coding assistant. The file name does not say who wrote the code; see "AI usage disclosure" in `README.md`.
+
 You are implementing **Twiggy Genie** (India AI Open, Round 2, AI Engineer, Build). The architecture is **frozen**. Your job is to build it, test it, deploy it, and report honestly. Do not redesign, add dependencies the handoff did not choose, or write another architecture review.
 
 ## 1. Reading order (about 15 minutes)

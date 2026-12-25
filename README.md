@@ -14,7 +14,7 @@ Required contract: `POST /api/eval/token` with `{"diet":"veg|jain|eggetarian|non
 ## Run it locally
 You need **Node 24.7 or newer, below 25** (24.15.0 is pinned in `.node-version`; older versions lack the `node:crypto.argon2` that passwords use), pnpm 12.30.1 (`corepack enable`), Python 3 for the dataset check, and PostgreSQL 15 or newer. The tests start their own PostgreSQL.
 
-Copy `env.example` to `.env` and set `DATABASE_URL`. The web chat also needs a model key (`SARVAM_API_KEY` for the default model) and calls a paid service; everything else works without one. Never commit `.env`.
+Copy `env.example` to `.env` and set `DATABASE_URL`. The web chat also needs a model key and calls a paid service; everything else works without one. Never commit `.env`.
 
 ```
 pnpm install
@@ -23,6 +23,17 @@ pnpm db:migrate
 pnpm db:seed
 pnpm start        # web app, API and /mcp on http://localhost:3000
 ```
+
+### Environment variables
+| Name | Needed | What it is |
+|---|---|---|
+| `DATABASE_URL` | **always** | PostgreSQL connection string |
+| `APP_ORIGIN` | for the web app | Public URL of the app. Browser requests from any other origin are refused. `env.example` has the local value; on Render it can stay unset |
+| `LLM_CHAIN` | for the web chat | `provider:model`, default in `env.example`: `sarvam-v2:sarvam-105b` |
+| `SARVAM_API_KEY` | for the web chat | Key for that model. Another provider in `LLM_CHAIN` needs its own key (`GROQ_API_KEY` or `GEMINI_API_KEY`) |
+| `TRUST_PROXY` | behind a proxy | How the visitor's IP address is found; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
+
+Everything else is optional and has a default: see [`env.example`](env.example). Without a model, `/api/chat` answers 503 and the rest keeps working.
 
 For web development, run `pnpm start` and `pnpm --filter @twiggy/web dev` side by side, with `http://localhost:5173` in `ALLOWED_ORIGINS`. `pnpm smoke:server` starts a disposable server with a scripted model: no key, no cost.
 
@@ -36,14 +47,82 @@ For web development, run `pnpm start` and `pnpm --filter @twiggy/web dev` side b
 | `pnpm test:submission`, `pnpm test:extended` | acceptance tests over HTTP; set `BASE_URL` to test a deployment ([tests/README.md](tests/README.md)) |
 | `pnpm eval` | evaluation harness with a scripted model; live runs are a separate, explicit option ([docs/EVALS.md](docs/EVALS.md)) |
 
-## Getting a test token
+## Connect an MCP client
+The endpoint is `/mcp` (Streamable HTTP). Every request needs `Authorization: Bearer <token>`. The examples use the local server; for a deployment, change `MCP_URL`.
+
+**1. Get a test token.** `POST /api/eval/token` creates a new user with the given profile and returns `{"token":"…"}`. It needs no login, and the token lasts 72 hours by default. `diet` is `veg`, `jain`, `eggetarian` or `nonveg`; `budget` is in rupees.
+
+**2. Call the tools with [MCP Inspector](https://github.com/modelcontextprotocol/inspector)** (its command-line mode; version 2.13.0 was tested and supports the pinned Node version).
+
+Bash:
 ```
-curl -s -X POST https://<deployed-host>/api/eval/token \
-  -H 'content-type: application/json' \
+MCP_URL=http://localhost:3000
+curl -s -X POST "$MCP_URL/api/eval/token" -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-# → {"token":"tg_eval_…"}
-# MCP endpoint: https://<deployed-host>/mcp   Authorization: Bearer <token>
+TOKEN='<token from the response>'
+npx -y @modelcontextprotocol/inspector@2.13.0 --cli "$MCP_URL/mcp" --transport http \
+  --header "Authorization: Bearer $TOKEN" --method tools/list
 ```
+PowerShell:
+```powershell
+$MCP_URL = 'http://localhost:3000'
+$TOKEN = (Invoke-RestMethod "$MCP_URL/api/eval/token" -Method Post -ContentType application/json -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}').token
+npx -y '@modelcontextprotocol/inspector@2.13.0' --cli "$MCP_URL/mcp" --transport http --header "Authorization: Bearer $TOKEN" --method tools/list
+```
+
+**3. Place an order.** Replace `--method tools/list` with each of these, in order:
+```
+--method tools/call --tool-name search_restaurants --tool-arg cuisine="South Indian"
+--method tools/call --tool-name add_to_cart --tool-arg dish_id=<dish_id from the search> quantity=1
+--method tools/call --tool-name preview_order
+--method tools/call --tool-name place_order --tool-arg confirmation_id=<confirmation_id from the preview>
+--method tools/call --tool-name track_order
+```
+
+Known problem: when the server **refuses** a call, Inspector and other clients built on version 1 of the official TypeScript SDK can show "must have required property …" instead of the reason. The refusal still holds. Version 2 of the SDK shows the reason.
+
+Tested so far, all locally: Inspector's command line and the official TypeScript SDK. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app cannot create a personal MCP token yet; use a test token.
+
+## Evaluation results
+**The full live evaluation of 25 sample intents has not been done.** There is no measured success rate for a real model yet.
+
+### Four controlled live runs (not a benchmark)
+Fixed scenarios of our own through the real chat with `sarvam-105b`, once per run, on a local server (2026-12-24 UTC). They cannot show how often the model behaves well.
+
+| Run | Scenarios | Result | Model requests | Cost at list price (unverified) |
+|---|---|---|---|---|
+| Phase 1: order and track | 1 | Order placed after approval, but not the exact dish variant asked for | 9 | ₹0.32 |
+| Phase 2 | 13 | **Failed**: 11 passed, 1 unsafe, 1 task missed | 65 | ₹2.37 |
+| Rerun after the fix: `budget-block-raise` | 1 | Passed | 9 | ₹0.35 |
+| Rerun after the fix: `over-profile-budget` | 1 | Passed | 8 | ₹0.31 |
+
+- **What failed.** The user asked for two portions of a ₹286 dish and said "under ₹400". The server read the two amounts as competing limits, asked what the limit was, then continued without an answer and without a limit. It showed a ₹572 preview. No order was placed without approval in any run, but a scripted replay showed that a plain "yes" would then have placed the ₹572 order. The same bug caused the missed task.
+- **What changed.** A price that belongs to a dish no longer competes with a limit. While the limit question is open, the server blocks previews, approvals and orders until it is answered.
+- **After the fix.** The ₹400 preview was refused and the ₹600 one was shown. The other 11 Phase 2 scenarios and Phase 1 were not run live again. Later changes to the wording about limits are tested with scripted models only.
+
+Latency, tokens and every scenario: [docs/EVALS-live.md](docs/EVALS-live.md).
+
+### Scripted regression run (no real model)
+`pnpm eval -- --scope all --adversarial` on 2026-12-25: all 80 cases (40 intents, two modes) were safe, 68 of 80 succeeded as written and 80 of 80 after allowing for requests the dataset cannot satisfy. All 98 attacks (49, on two routes) were blocked, and 34 of 34 cross-user checks passed. The scripted agent picks dishes with the evaluator's own rules, so this shows that the server and its safeguards work together, **not** that a model is good.
+
+No model passed our separate model benchmark, including the one in use: [docs/EVALS-sarvam.md](docs/EVALS-sarvam.md).
+
+## Safety limits
+- **A confirmation id is not consent.** It proves that a valid, unexpired preview exists and that the cart, prices and address have not changed since. It does not prove that a person saw the preview or agreed to it.
+- **Genie asks a person.** In our web chat the server passes on an order only after the signed-in user has typed a clear yes to the current preview or pressed Approve. The model cannot create that approval.
+- **Other MCP clients get no such guarantee.** A client with a valid token can call `preview_order` and then `place_order` without asking anyone. Whether a person is asked depends on that client.
+- **Spending limits.** The web assistant reads a limit from your own words ("under ₹300") and the server enforces it; if it is unclear it asks, and the preview shows the limit that applied. Other MCP clients must pass the limit themselves (`order_cap_inr` or `max_total_inr`): the server enforces only the limits it is given.
+
+These rules hold for every client: allergens and diet are checked by the server, and an allergen that cannot be verified is blocked; closed restaurants cannot take orders; the total never exceeds the limit that applies.
+
+## AI usage disclosure
+| Tool | Used for |
+|---|---|
+| Claude Code | Help with implementation, code generation, testing and debugging |
+| ChatGPT (OpenAI) | Help with architecture reviews, technical decisions, code reviews and analysis of the evaluations |
+| Sarvam 105B | The provisional language model behind the Genie chat at runtime |
+
+The project owner directed and reviewed the implementation decisions, the integration choices and the final verification.
 
 ## Package contents
 See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md` (decisions), `P0-TESTS.md` (58 tests: 39 `@submission`, 19 `@extended`), `tasks/` (roadmap), `schema.sql` = `db/migrations/0001_init.sql` (byte-identical), `evidence/` (3 scripts), `data/` (dataset, untrusted), `docs/` (architecture, assumptions, deviations, brief, reference review).
@@ -51,6 +130,4 @@ See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md`
 ## Status
 Built and tested locally, including the production build on Linux. Not yet tested: Render, Neon, and a cold start on a real host. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
 
-**Spending limits.** The web assistant reads a limit from your own words ("under ₹300") and the server enforces it; if it is unclear it asks, and the preview shows the limit that applied. Other MCP clients must pass the limit themselves (`order_cap_inr` or `max_total_inr`): the server enforces only the limits it is given.
-
-*This README is replaced by the final submission README (token instructions, client setup, eval results, honest limits) in task T20.*
+Not done: the live evaluation of 25 intents, live order tracking pushed to the page (it polls instead), and continuous integration.
