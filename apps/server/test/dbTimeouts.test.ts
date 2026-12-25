@@ -7,7 +7,7 @@ import { addToCartTool } from '../src/mcp/tools/addToCart.ts';
 import { placeOrderTool } from '../src/mcp/tools/placeOrder.ts';
 import { addToCart } from '../src/services/cart.ts';
 import { previewOrder, type OrderDeps } from '../src/services/orders.ts';
-import { call, harness, stopServer, type Harness } from './helpers.ts';
+import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
 let h: Harness;
 let tight: Pool; // same database, short lock and connect timeouts
@@ -82,7 +82,7 @@ async function holdCart(userId: string) {
   };
 }
 const asErr = (r: Record<string, unknown>) =>
-  (r.structuredContent as { error: { code: string; message: string; retryable: boolean } }).error;
+  toolBody<{ error: { code: string; message: string; retryable: boolean } }>(r).error;
 const count = async (sql: string, args: unknown[]) =>
   (await h.pool.query(sql, args)).rows[0].n as number;
 

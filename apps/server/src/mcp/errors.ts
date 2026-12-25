@@ -1,4 +1,8 @@
-/** MCP tool error contract (HANDOFF §4.2): failures are `isError` results with `structuredContent.error`. */
+/**
+ * MCP tool error contract (HANDOFF §4.2): a failure is an `isError` result whose text is the JSON `{"error": {code, message, ...}}`.
+ * It has no `structuredContent`: that must match the tool's outputSchema, and SDK v1 clients check it even on errors and then
+ * report a schema mismatch instead of the reason.
+ */
 
 export const ERROR_CODES = [
   'ALLERGEN_BLOCKED',
@@ -55,13 +59,11 @@ export class McpToolError extends Error {
 export interface ToolErrorResult {
   isError: true;
   content: { type: 'text'; text: string }[];
-  structuredContent: { error: ToolErrorBody };
   [key: string]: unknown;
 }
 
 export function errorResult(body: ToolErrorBody): ToolErrorResult {
-  const text = `${body.code}: ${body.message}${body.suggestion ? ` ${body.suggestion}` : ''}`;
-  return { isError: true, content: [{ type: 'text', text }], structuredContent: { error: body } };
+  return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: body }) }] };
 }
 
 /** A database timeout (H01): the caller may simply retry. Same stable code as any server fault; no database text. */

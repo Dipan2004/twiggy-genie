@@ -8,7 +8,7 @@ import { sha256 } from '../src/auth/crypto.ts';
 import { McpToolError } from '../src/mcp/errors.ts';
 import { TOOL_NAMES } from '../src/mcp/index.ts';
 import type { ToolHandlers } from '../src/mcp/registry.ts';
-import { call, goodSignup, harness, stopServer, type Harness } from './helpers.ts';
+import { call, goodSignup, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
 const EXPECTED = [
   'add_to_cart',
@@ -175,7 +175,7 @@ describe.each(MODES)('real SDK v2 client, %s', (_n, mode, era) => {
       );
       const ni = await client.callTool({ name: 'preview_order', arguments: {} });
       expect(ni.isError).toBe(true);
-      expect((ni.structuredContent as { error: { code: string } }).error).toMatchObject({
+      expect(toolBody<{ error: { code: string } }>(ni).error).toMatchObject({
         code: 'NOT_IMPLEMENTED',
         retryable: false,
       });
@@ -196,11 +196,9 @@ describe.each(MODES)('real SDK v2 client, %s', (_n, mode, era) => {
       ] as const) {
         const r = await client.callTool({ name: tool, arguments: args });
         expect(r.isError, tool).toBe(true);
-        const e = (
-          r.structuredContent as {
-            error: { code: string; message: string; details: { accepted_keys: string[] } };
-          }
-        ).error;
+        const e = toolBody<{
+          error: { code: string; message: string; details: { accepted_keys: string[] } };
+        }>(r).error;
         expect(e.code, tool).toBe('VALIDATION');
         expect(e.message).toMatch(/Accepted keys:/);
         expect(Array.isArray(e.details.accepted_keys)).toBe(true);
@@ -208,12 +206,12 @@ describe.each(MODES)('real SDK v2 client, %s', (_n, mode, era) => {
           expect(e.details.accepted_keys, `${tool}.${k}`).not.toContain(k);
       }
       const bad = await client.callTool({ name: 'get_menu', arguments: { restaurant_id: 'nope' } });
-      expect((bad.structuredContent as { error: { code: string } }).error.code).toBe('VALIDATION');
+      expect(toolBody<{ error: { code: string } }>(bad).error.code).toBe('VALIDATION');
       const qty = await client.callTool({
         name: 'add_to_cart',
         arguments: { dish_id: 'D0001', quantity: 21 },
       });
-      expect((qty.structuredContent as { error: { code: string } }).error.code).toBe('VALIDATION');
+      expect(toolBody<{ error: { code: string } }>(qty).error.code).toBe('VALIDATION');
     } finally {
       await client.close();
     }
@@ -229,7 +227,7 @@ describe.each(MODES)('real SDK v2 client, %s', (_n, mode, era) => {
       });
       for (const r of [a, b]) {
         expect(r.isError).toBe(true);
-        expect((r.structuredContent as { error: { code: string } }).error.code).toBe('INTERNAL');
+        expect(toolBody<{ error: { code: string } }>(r).error.code).toBe('INTERNAL');
         const dump = JSON.stringify(r);
         for (const leak of [
           'secret_table',
@@ -242,7 +240,7 @@ describe.each(MODES)('real SDK v2 client, %s', (_n, mode, era) => {
           expect(dump).not.toContain(leak);
       }
       const c = await client.callTool({ name: 'track_order', arguments: {} });
-      expect((c.structuredContent as { error: object }).error).toMatchObject({
+      expect(toolBody<{ error: object }>(c).error).toMatchObject({
         code: 'NOT_FOUND',
         message: 'No such order.',
         suggestion: 'Check the order id.',
@@ -610,11 +608,9 @@ describe('input bounds (A42)', () => {
     const { client } = await connect(await mint({ diet: 'veg', city: 'Bengaluru' }), 'legacy');
     try {
       const code = async (tool: string, args: Record<string, unknown>) =>
-        (
-          (await client.callTool({ name: tool, arguments: args })).structuredContent as {
-            error?: { code: string };
-          }
-        ).error?.code ?? 'OK';
+        toolBody<{
+          error?: { code: string };
+        }>(await client.callTool({ name: tool, arguments: args })).error?.code ?? 'OK';
       expect(await code('search_restaurants', { max_eta_minutes: 5000 })).toBe('OK'); // valid: reaches the service
       expect(await code('search_restaurants', { max_dish_price_inr: 2_147_483_648 })).toBe(
         'VALIDATION',

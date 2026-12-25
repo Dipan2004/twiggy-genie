@@ -79,9 +79,9 @@ npx -y '@modelcontextprotocol/inspector@2.13.0' --cli "$MCP_URL/mcp" --transport
 --method tools/call --tool-name track_order
 ```
 
-Known problem: when the server **refuses** a call, Inspector and other clients built on version 1 of the official TypeScript SDK can show "must have required property …" instead of the reason. The refusal still holds. Version 2 of the SDK shows the reason.
+When the server refuses a call, the result has `isError: true` and the reason as JSON in its text: `{"error":{"code":"…","message":"…"}}`.
 
-Tested so far, all locally: Inspector's command line and the official TypeScript SDK. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app cannot create a personal MCP token yet; use a test token.
+Tested so far, all locally: Inspector's command line and the official TypeScript SDK, versions 1 and 2. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app cannot create a personal MCP token yet; use a test token.
 
 ## Evaluation results
 **The full live evaluation of 25 sample intents has not been done.** There is no measured success rate for a real model yet.

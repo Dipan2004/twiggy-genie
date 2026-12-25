@@ -107,6 +107,18 @@ export async function call(
   return { status: res.status, headers: res.headers, json, text } as Res;
 }
 
+/** What a tool answered: structuredContent of a success, or the JSON in the text of a refusal (which has no structuredContent). */
+export function toolBody<T>(r: {
+  isError?: unknown;
+  structuredContent?: unknown;
+  content?: unknown;
+}): T {
+  if (!r.isError) return r.structuredContent as T;
+  if (r.structuredContent !== undefined)
+    throw new Error('a refusal must not have structuredContent');
+  return JSON.parse((r.content as { text: string }[])[0]!.text) as T;
+}
+
 /** Value of the tg_session cookie set by a response (undefined if none). */
 export const sessionCookie = (r: Res): string | undefined =>
   /tg_session=([^;]*)/.exec(r.headers.get('set-cookie') ?? '')?.[1];

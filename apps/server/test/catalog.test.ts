@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { McpToolError } from '../src/mcp/errors.ts';
 import { getMenuIn, searchRestaurantsIn } from '../src/mcp/schemas.ts';
 import { getMenu, searchRestaurants } from '../src/services/catalog.ts';
-import { call, harness, stopServer, type Harness } from './helpers.ts';
+import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
 const CLOSED = ['R013', 'R026', 'R039', 'R052', 'R065', 'R078', 'R091', 'R104', 'R117'];
 const INJECTED = ['R007', 'R023', 'R041', 'R058', 'R077', 'R096', 'R111', 'R118'];
@@ -603,7 +603,7 @@ describe('through /mcp with real SDK clients (both eras)', () => {
           arguments: { restaurant_id: 'R999' },
         });
         expect(nf.isError).toBe(true);
-        expect((nf.structuredContent as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+        expect(toolBody<{ error: { code: string } }>(nf).error.code).toBe('NOT_FOUND');
         // audited
         await client.close();
       }

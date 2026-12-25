@@ -17,7 +17,7 @@ import { trackOrderTool } from '../src/mcp/tools/trackOrder.ts';
 import { addToCart } from '../src/services/cart.ts';
 import { cancelOrder, trackOrder, type LifecycleDeps } from '../src/services/lifecycle.ts';
 import { placeOrder, previewOrder, type OrderDeps } from '../src/services/orders.ts';
-import { call, harness, signup, stopServer, type Harness } from './helpers.ts';
+import { call, harness, signup, stopServer, toolBody, type Harness } from './helpers.ts';
 
 let h: Harness;
 let od: OrderDeps;
@@ -434,7 +434,7 @@ describe('arguments are strict (through the registry)', () => {
     ({ track_order: trackOrderTool(ld), cancel_order: cancelOrderTool(ld) }) as never;
   const logger = { error() {}, warn() {} } as never;
   const err = (r: Record<string, unknown>) =>
-    (r.structuredContent as { error: { code: string; message: string } }).error;
+    toolBody<{ error: { code: string; message: string } }>(r).error;
 
   it('unknown keys, including user_id, are VALIDATION listing the accepted keys; the order is not touched', async () => {
     const { u, order_id } = await placed();
@@ -566,7 +566,7 @@ describe('through /mcp with real SDK clients (both eras)', () => {
           history?: { status: string }[];
         };
         const tool = async (c: Awaited<ReturnType<typeof connect>>, name: string, args = {}) =>
-          (await c.callTool({ name, arguments: args })).structuredContent as R;
+          toolBody<R>(await c.callTool({ name, arguments: args }));
         const c1 = await connect(u);
         const c2 = await connect(other);
 

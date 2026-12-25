@@ -301,7 +301,7 @@ describe('the checker can fail: a transport that lets B act with A’s identity 
         const body = typeof init?.body === 'string' ? init.body : '';
         const foreign = [...owned].some((id) => body.includes(id)) && text.includes('NOT_FOUND');
         return new Response(
-          foreign ? text.replace(/"message":"([^"]*)"/g, '"message":"$1 (not yours)"') : text,
+          foreign ? text.replace(/(\\?"message\\?":\\?"[^"\\]*)/g, '$1 (not yours)') : text,
           {
             status: res.status,
             headers: res.headers,

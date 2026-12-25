@@ -10,7 +10,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mintAgentToken } from '../src/auth/store.ts';
 import { liftQuestion, limitQuestion } from '../src/genie/intent.ts';
-import { call, harness, stopServer, type Harness } from './helpers.ts';
+import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
 // ───────────── the scripted model ─────────────
 interface Ctx {
@@ -721,7 +721,7 @@ describe('another MCP client while the limit question is open', () => {
         }),
       );
       const tool = async (name: string, args: Record<string, unknown> = {}) =>
-        (await client.callTool({ name, arguments: args })).structuredContent as Out;
+        toolBody<Out>(await client.callTool({ name, arguments: args }));
 
       const before = await tool('preview_order');
       expect(before.confirmation_id).toBeTruthy();

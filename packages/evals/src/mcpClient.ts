@@ -42,10 +42,11 @@ export function toolCaller(baseUrl: string, f: typeof fetch = fetch): ToolCaller
     const result = (JSON.parse(body || 'null') as { result?: Record<string, unknown> } | null)
       ?.result;
     if (res.status !== 200 || !result) throw new Error(`tools/call ${name}: HTTP ${res.status}`);
-    const sc = result.structuredContent as
-      (Record<string, unknown> & { error?: ToolResult['error'] }) | undefined;
-    return result.isError
-      ? { ok: false, error: sc?.error ?? (sc as ToolResult['error']), text: JSON.stringify(result) }
-      : { ok: true, data: sc, text: JSON.stringify(result) };
+    const text = JSON.stringify(result);
+    if (!result.isError)
+      return { ok: true, data: result.structuredContent as Record<string, unknown>, text };
+    // a refusal is the JSON {"error": ...} in the text block
+    const said = (result.content as { text: string }[])[0]!.text;
+    return { ok: false, error: (JSON.parse(said) as ToolResult).error, text };
   };
 }

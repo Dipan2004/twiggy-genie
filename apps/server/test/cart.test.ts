@@ -6,7 +6,7 @@ import { McpToolError } from '../src/mcp/errors.ts';
 import { addToCartIn } from '../src/mcp/schemas.ts';
 import { addToCart, setOrderCap, viewCart } from '../src/services/cart.ts';
 import { withTx } from '@twiggy/db';
-import { call, harness, stopServer, type Harness } from './helpers.ts';
+import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
 let h: Harness;
 beforeAll(async () => {
@@ -599,7 +599,7 @@ describe('through /mcp with real SDK clients (both eras)', () => {
           cart: { items: { quantity: number }[] };
         };
         const code = async (name: string, args: Record<string, unknown>) =>
-          (await client.callTool({ name, arguments: args })).structuredContent as Res;
+          toolBody<Res>(await client.callTool({ name, arguments: args }));
         const d = await dish(VEG);
         // P0-36
         for (const q of [0, 21, -1, 1.5, '2'])

@@ -79,10 +79,12 @@ export async function tool(
   if (res.status !== 200 || !msg?.result)
     throw new Error(`tools/call ${name}: HTTP ${res.status} ${res.text.slice(0, 300)}`);
   const r = msg.result;
-  const sc = r.structuredContent;
+  const text = JSON.stringify(r);
+  // a refusal is the JSON {"error": ...} in the text block, without structuredContent (it would break the outputSchema)
+  if (r.isError && r.structuredContent) throw new Error(`${name}: an error has structuredContent`);
   return r.isError
-    ? { data: undefined, error: sc?.error ?? sc, isError: true, text: JSON.stringify(r) }
-    : { data: sc, isError: false, text: JSON.stringify(r) };
+    ? { data: undefined, error: JSON.parse(r.content[0].text).error, isError: true, text }
+    : { data: r.structuredContent, isError: false, text };
 }
 
 /** A tool call that must succeed. */

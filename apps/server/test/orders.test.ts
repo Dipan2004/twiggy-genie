@@ -6,7 +6,7 @@ import { McpToolError } from '../src/mcp/errors.ts';
 import { addToCartIn, placeOrderIn, previewOrderIn } from '../src/mcp/schemas.ts';
 import { addToCart, viewCart, setStatedLimit } from '../src/services/cart.ts';
 import { placeOrder, previewOrder, type OrderDeps } from '../src/services/orders.ts';
-import { call, harness, stopServer, type Harness } from './helpers.ts';
+import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
 const CLOSED = ['R013', 'R026', 'R039', 'R052', 'R065', 'R078', 'R091', 'R104', 'R117'];
 let h: Harness;
@@ -883,9 +883,7 @@ describe('atomicity (P0-32)', () => {
         },
       ),
     );
-    expect((r.structuredContent as { error: { code: string; message: string } }).error.code).toBe(
-      'INTERNAL',
-    );
+    expect(toolBody<{ error: { code: string; message: string } }>(r).error.code).toBe('INTERNAL');
     expect(JSON.stringify(r)).not.toMatch(/injected|trigger|order_items/);
     expect(await statusOf(p.confirmation_id)).toBe('ACTIVE');
   });
@@ -1355,7 +1353,7 @@ describe('through /mcp with real SDK clients (both eras)', () => {
           next_step?: string;
         };
         const tool = async (name: string, args: Record<string, unknown>) =>
-          (await client.callTool({ name, arguments: args })).structuredContent as R;
+          toolBody<R>(await client.callTool({ name, arguments: args }));
         const d = await dish(
           `${OPEN} AND d.veg_type = 'veg' AND NOT ('peanut' = ANY(d.allergens_present))`,
         );

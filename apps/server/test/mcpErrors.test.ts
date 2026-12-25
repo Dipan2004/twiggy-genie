@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { McpToolError } from '../src/mcp/errors.ts';
 import type { ToolHandlers } from '../src/mcp/registry.ts';
-import { call, harness, stopServer, type Harness } from './helpers.ts';
+import { call, harness, stopServer, toolBody, type Harness } from './helpers.ts';
 
 let h: Harness;
 let url: string;
@@ -79,12 +79,12 @@ describe.each([
       await c.close();
     }
   });
-  it('argument validation is an isError RESULT with structuredContent (never a thrown protocol error)', async () => {
+  it('argument validation is an isError RESULT with its reason in the text (never a thrown protocol error)', async () => {
     const c = await connect(await token(), mode);
     try {
       const r = await c.callTool({ name: 'view_cart', arguments: { user_id: 'x' } });
       expect(r.isError).toBe(true);
-      expect(r.structuredContent).toMatchObject({
+      expect(toolBody(r)).toMatchObject({
         error: { code: 'VALIDATION', retryable: false },
       });
       expect(JSON.stringify(r.content)).toContain('Accepted keys');
@@ -97,7 +97,7 @@ describe.each([
     try {
       const r = await c.callTool({ name: 'track_order', arguments: {} });
       expect(r.isError).toBe(true);
-      expect(r.structuredContent).toEqual({
+      expect(toolBody(r)).toEqual({
         error: {
           code: 'NOT_FOUND',
           message: 'No such order.',
@@ -117,7 +117,7 @@ describe.each([
         arguments: { order_id: crypto.randomUUID() },
       });
       expect(r.isError).toBe(true);
-      expect(r.structuredContent).toMatchObject({ error: { code: 'INTERNAL', retryable: true } });
+      expect(toolBody(r)).toMatchObject({ error: { code: 'INTERNAL', retryable: true } });
       const dump = JSON.stringify(r);
       for (const leak of ['boom', 'postgres://', 'tg_eval_', 'SECRET'])
         expect(dump).not.toContain(leak);
@@ -137,7 +137,7 @@ describe.each([
     const c = await connect(await token(), mode);
     try {
       const r = await c.callTool({ name: 'preview_order', arguments: {} });
-      expect(r.structuredContent).toMatchObject({ error: { code: 'NOT_IMPLEMENTED' } });
+      expect(toolBody(r)).toMatchObject({ error: { code: 'NOT_IMPLEMENTED' } });
       expect(
         (await c.callTool({ name: 'get_menu', arguments: { restaurant_id: 'R001' } })).isError,
       ).toBeFalsy();
