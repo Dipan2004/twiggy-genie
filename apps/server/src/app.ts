@@ -1,7 +1,7 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { isDbTimeout, type Pool } from '@twiggy/db';
 import type { Llm } from '@twiggy/llm';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import type { Logger } from 'pino';
 import { serveWeb } from './web.js';
 import { createHasher, type Hasher } from './auth/hasher.js';
@@ -10,6 +10,7 @@ import type { ToolHandlers } from './mcp/registry.js';
 import type { ServerConfig } from './config.js';
 import { errorBody, HttpError } from './http.js';
 import { INSIDE_HEADER, mcpRoutes } from './mcp/index.js';
+import { requestLog } from './requestLog.js';
 import { authRoutes } from './routes/auth.js';
 import { chatRoutes } from './routes/chat.js';
 import { webRoutes } from './routes/web.js';
@@ -36,7 +37,7 @@ export interface AppDeps {
 
 /**
  * REST app for the auth/profile plane (T06). /mcp arrives in T07 and will reuse `bearerAuth`.
- * Logging: method, path (never the query string), status, user id. Never headers, cookies, bodies or tokens.
+ * Logging: request id, method, path (never the query string), status, time, tool name. Never headers, cookies, bodies or tokens.
  */
 /** The Hono app plus `close()` for the MCP handler and the password worker (call on shutdown, after the server has drained). */
 export type App = Hono & { close(): Promise<void> };
@@ -56,20 +57,26 @@ export function createApp({
 
   app.get('/healthz', (c) => c.json({ ok: true })); // must not touch the DB
 
-  app.use('/api/*', async (c, next) => {
+  const logged: MiddlewareHandler = async (c, next) => {
     const t0 = performance.now();
-    await next();
-    c.header('cache-control', 'no-store');
-    logger.info(
-      {
-        method: c.req.method,
-        path: new URL(c.req.url).pathname,
-        status: c.res.status,
-        ms: Math.round(performance.now() - t0),
-      },
-      'request',
-    );
-  });
+    const request_id = randomUUID(); // ours, never the caller's: it goes into the logs
+    await requestLog.run({ request_id }, async () => {
+      await next();
+      c.header('cache-control', 'no-store');
+      c.header('x-request-id', request_id);
+      logger.info(
+        {
+          method: c.req.method,
+          path: new URL(c.req.url).pathname,
+          status: c.res.status,
+          ms: Math.round(performance.now() - t0),
+        },
+        'request',
+      );
+    });
+  };
+  app.use('/api/*', logged);
+  app.use('/mcp/*', logged); // also matches /mcp
 
   // W1: bounded, opportunistic cleanup. No worker, no timer (nothing keeps Neon awake): a write request runs it at
   // most once per 10 min per instance, and a DB gate lets only one instance per 10 min do the work.
@@ -114,7 +121,7 @@ export function createApp({
     if (isDbTimeout(err)) {
       logger.warn(
         { code: (err as { code?: string }).code ?? 'pool', path: new URL(c.req.url).pathname },
-        'db timeout',
+        'database unavailable',
       );
       c.header('retry-after', '2');
       return c.json(errorBody('DB_BUSY', 'The service is busy; retry shortly'), 503);

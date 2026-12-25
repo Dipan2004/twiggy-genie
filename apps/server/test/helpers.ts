@@ -5,6 +5,7 @@ import { startTestServer, type TestServer } from '../../../packages/db/test/pgSe
 import { createApp, type AppDeps } from '../src/app.ts';
 import type { ToolHandlers } from '../src/mcp/registry.ts';
 import { bearerAuth } from '../src/middleware/auth.ts';
+import { logFields } from '../src/requestLog.ts';
 import { loadServerConfig, type ServerConfig } from '../src/config.ts';
 
 export interface Harness {
@@ -33,7 +34,10 @@ export async function harness(
   seeded ??= await loadDataset();
   await importDataset(pool, seeded.dataset, seeded.sha256);
   const logs: string[] = [];
-  const logger = pino({ level: 'debug' }, { write: (s: string) => void logs.push(s) });
+  const logger = pino(
+    { level: 'debug', mixin: logFields },
+    { write: (s: string) => void logs.push(s) },
+  );
   const config = loadServerConfig({
     ALLOWED_ORIGINS: 'https://app.example',
     SIGNUP_IP_LIMIT: '100000',
