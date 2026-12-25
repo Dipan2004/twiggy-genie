@@ -1,10 +1,11 @@
 /** T07: the production /mcp endpoint, driven by REAL SDK v2 clients in both protocol eras against a real HTTP server. */
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { serve } from '@hono/node-server';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { sha256 } from '../src/auth/crypto.ts';
+import { newToken, sha256 } from '../src/auth/crypto.ts';
+import { argsHash } from '../src/mcp/audit.ts';
 import { McpToolError } from '../src/mcp/errors.ts';
 import { TOOL_NAMES } from '../src/mcp/index.ts';
 import type { ToolHandlers } from '../src/mcp/registry.ts';
@@ -677,6 +678,8 @@ describe('stateless behaviour', () => {
 });
 
 describe('tool_audit and logging', () => {
+  const manyLongKeys = () =>
+    Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`key${i}`, 'z'.repeat(150)]));
   it('exactly one row per call (ok and error), with a canonical args_hash and redacted args; no secrets anywhere', async () => {
     const t = await mint();
     const uid = await userOf(t);
@@ -715,6 +718,43 @@ describe('tool_audit and logging', () => {
     expect(JSON.stringify((await h.pool.query('SELECT * FROM tool_audit')).rows)).not.toContain(
       t.slice(8),
     );
+  });
+  it('a token or confirmation id sent under any name, at any depth or as a key is never stored, whole or in part', async () => {
+    const t = await mint();
+    const uid = await userOf(t);
+    const cid = `tgc_${randomBytes(32).toString('base64url')}`;
+    const mcpToken = newToken('mcp').token;
+    const calls: [string, Record<string, unknown>][] = [
+      ['search_restaurants', { query: t }],
+      ['search_restaurants', { query: `please use ${mcpToken}, thanks` }],
+      ['search_restaurants', { query: `my id is ${cid}` }],
+      ['search_restaurants', { query: `${'a'.repeat(185)} ${t}` }], // the 200-character cut falls inside the token
+      ['view_cart', { note: { list: [t, cid] } }],
+      ['view_cart', { [t]: 1, note: { [cid]: 'x' }, [`${'k'.repeat(45)}${mcpToken}`]: 2 }],
+      ['view_cart', { [t]: 'y'.repeat(150), ...manyLongKeys() }], // collapses to its key names
+      ['add_to_cart', { dish_id: 'D0001', request_id: t }],
+      ['add_to_cart', { dish_id: 'D0001', request_id: `${'r'.repeat(65)}${cid}` }],
+    ];
+    const { client } = await connect(t, 'legacy');
+    try {
+      for (const [name, args] of calls) await client.callTool({ name, arguments: args });
+    } finally {
+      await client.close();
+    }
+    const rows = (
+      await h.pool.query('SELECT * FROM tool_audit WHERE user_id = $1 ORDER BY id', [uid])
+    ).rows;
+    expect(rows.map((r) => r.tool)).toEqual(calls.map(([name]) => name));
+    for (const [i, r] of rows.entries()) {
+      const stored = JSON.stringify([r.args_redacted, r.request_id]);
+      expect.soft(stored, `call ${i}`).not.toMatch(/tgc_|tg_(mcp|eval|agent)_/);
+      expect.soft(stored, `call ${i}`).toContain('[token]');
+      expect(r.args_hash.equals(argsHash(calls[i]![1])), `call ${i}`).toBe(true); // still of the raw arguments
+    }
+    // the text around a token is kept
+    expect(rows[1].args_redacted).toEqual({ query: 'please use [token], thanks' });
+    expect(rows[6].args_redacted.truncated).toBe(true);
+    expect(rows[7].request_id).toBe('[token]');
   });
   it('tokens never appear in logs, including for rejected requests', async () => {
     const t = await mint();

@@ -7,7 +7,7 @@
 import { isDbTimeout, writeToolAudit, type Pool } from '@twiggy/db';
 import type { Logger } from 'pino';
 import type { z } from 'zod';
-import { argsHash, redactArgs } from './audit.js';
+import { argsHash, redactArgs, scrubTokens } from './audit.js';
 import {
   busyError,
   errorResult,
@@ -116,8 +116,7 @@ export const notImplemented = (): ToolHandlers =>
 
 /** Log text only: token-looking strings and URLs (which can carry credentials) are removed, and it is length-capped. */
 const scrub = (m: string): string =>
-  m
-    .replace(/tg_(mcp|eval|agent)_[A-Za-z0-9_-]+/g, '[token]')
+  scrubTokens(m)
     .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[url]')
     .slice(0, 300);
 
@@ -191,7 +190,7 @@ export async function run(
       userId: ctx.userId,
       tokenId: ctx.tokenId,
       tool: name,
-      requestId: typeof rid === 'string' ? rid.slice(0, 80) : null,
+      requestId: typeof rid === 'string' ? scrubTokens(rid).slice(0, 80) : null,
       argsHash: argsHash(rawArgs),
       argsRedacted: redactArgs(rawArgs),
       outcome: error ? 'error' : 'ok',
