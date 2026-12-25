@@ -1,6 +1,6 @@
 import { KNOWN_PROVIDERS, parseChain, PROVIDERS } from '@twiggy/llm';
-import { attacks } from './attacks.js';
-import { estimateRun } from './cost.js';
+import { ATTACK_ROUTES, attacks } from './attacks.js';
+import { estimateRun, MAX_STEPS } from './cost.js';
 import { DEV_INTENT_IDS, loadIntents } from './intents.js';
 import type { Facts } from './oracle.js';
 import { replayRun } from './replay.js';
@@ -322,11 +322,11 @@ function live(a: Args, env: Record<string, string | undefined>, io: IO, d: Deps)
     repeats: a.repeats,
     modes: a.modes.length,
     chain,
-    maxSteps: 8,
+    maxSteps: MAX_STEPS,
     maxTurns: MAX_TURNS,
     maxOutputTokens,
     maxRetries: 2, // the adapter's default
-    single_mode_cases: hostile,
+    attacks: hostile,
   });
   const inr = (x: number | null) => (x === null ? 'unpriced' : `INR ${x.toFixed(2)}`);
   const keys = [...new Set(chain.map((c) => PROVIDERS[c.provider]!.keyEnv))].map(
@@ -336,8 +336,8 @@ function live(a: Args, env: Record<string, string | undefined>, io: IO, d: Deps)
     [
       `DRY RUN. ${e.label}`,
       `chain: ${chain.map((c) => `${c.provider}:${c.model}`).join(' > ')}`,
-      `cases to run: ${e.cases_total} (${a.repeats} repeats x (${cases} intents x ${a.modes.length} modes + ${hostile} attacks))`,
-      `model calls: typical ${e.calls_typical}, high ${e.calls_high} (every turn, step, retry and fallback)`,
+      `cases to run: ${e.cases_total} (${a.repeats} repeats x (${cases} intents x ${a.modes.length} modes + ${hostile} attacks x ${ATTACK_ROUTES.length} routes))`,
+      `model calls: typical ${e.calls_typical}, high ${e.calls_high} (every user turn and agent step, each request retried, and every fallback)`,
       `estimated list cost: typical ${inr(e.cost_typical_inr)}, high ${inr(e.cost_high_inr)}`,
       e.limits,
       ...(a.totalInr !== undefined && e.cost_high_inr !== null

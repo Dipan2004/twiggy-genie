@@ -4,6 +4,7 @@ import type { Pool } from '@twiggy/db';
 import { createApp, loadServerConfig } from '@twiggy/server';
 import { runAttack } from './attackRun.js';
 import { ATTACK_ROUTES, attacks } from './attacks.js';
+import { MAX_STEPS, plannedCases } from './cost.js';
 import { assertFreeSpace } from './disk.js';
 import { startEmbedded, stopEmbedded, type PgServer } from './embedded.js';
 import { selectIntents, loadIntents } from './intents.js';
@@ -110,12 +111,17 @@ export async function runMock(
     sink.start(
       {
         rules,
-        max_steps: 8,
+        max_steps: MAX_STEPS,
         max_turns: MAX_TURNS,
         intents: intents.length,
         attacks: hostile.length,
       },
-      o.repeats * (intents.length * o.modes.length + hostile.length * ATTACK_ROUTES.length),
+      plannedCases({
+        cases: intents.length,
+        modes: o.modes.length,
+        repeats: o.repeats,
+        attacks: hostile.length,
+      }),
     );
     for (let repeat = 0; repeat < o.repeats; repeat++) {
       for (const intent of intents)

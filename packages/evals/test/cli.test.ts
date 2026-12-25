@@ -383,6 +383,6 @@ describe('the dry-run estimate does not promise a ceiling (Medium 3)', () => {
     expect(t).toMatch(/not an upper bound/);
     expect(t).not.toMatch(/at most|worst case/i);
     expect(t).toMatch(/ABOVE the INR 5 cap; an estimate does not enforce it/);
-    expect(t).toMatch(new RegExp(`cases to run: ${50 + attacks(facts).length} `));
+    expect(t).toMatch(new RegExp(`cases to run: ${50 + attacks(facts).length * 2} `));
   });
 });

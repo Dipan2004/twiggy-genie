@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { attacks } from '../src/attacks.js';
+import { estimateRun } from '../src/cost.js';
 import { DiskError } from '../src/disk.js';
+import { DEV_INTENT_IDS } from '../src/intents.js';
 import { runMock, type RunSink } from '../src/mockBackend.js';
 import { replayRun } from '../src/replay.js';
 import { buildReport, writeRun, type StoredCase } from '../src/report.js';
@@ -91,6 +94,34 @@ describe('the mock run', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }, 300_000);
+
+  it('plans the number of cases the live estimate shows: attacks count once per route', async () => {
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    let planned = 0;
+    const ids = [...DEV_INTENT_IDS];
+    const sink: RunSink = {
+      start: (_c, n) => {
+        planned = n;
+        throw new Error('counted');
+      },
+      case: () => undefined,
+    };
+    await expect(runMock({ ...opts, ids, adversarial: true }, facts, sink)).rejects.toThrow(
+      'counted',
+    );
+    const e = estimateRun({
+      cases: ids.length,
+      modes: 2,
+      repeats: 1,
+      attacks: attacks(facts).length,
+      chain: [{ provider: 'sarvam-v2', model: 'sarvam-105b' }],
+      maxSteps: 8,
+      maxTurns: 6,
+      maxOutputTokens: 4096,
+      maxRetries: 2,
+    });
+    expect([planned, e.cases_total]).toEqual([148, 148]);
   }, 300_000);
 
   it('stops between cases when the disk runs low: the finished case has already been handed over, PostgreSQL is shut down', async () => {

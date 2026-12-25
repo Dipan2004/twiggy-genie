@@ -36,7 +36,7 @@ pnpm eval -- --provider-chain "$LLM_CHAIN" [--allow-fallback] [--replay <dir>]
 ```
 
 ## Evidence scripts
-`evidence/ontology_check.py`, `evidence/eta_bench.py`, `evidence/ddl_test.mjs` are preserved as evidence and wired into CI. Do not delete or "simplify" them. `ddl_test.mjs` needs `@electric-sql/pglite` as a dev dependency. Python scripts run with `python3 -I` and take the dataset directory as an argument. Treat `data/` as read-only and untrusted.
+`evidence/ontology_check.py`, `evidence/eta_bench.py`, `evidence/ddl_test.mjs` are preserved as evidence and run through `pnpm verify:dataset`, `pnpm bench:eta` and `pnpm test:ddl`. No CI workflow exists yet, so run them by hand. Do not delete or "simplify" them. `ddl_test.mjs` needs `@electric-sql/pglite` as a dev dependency. Python scripts run with `python3 -I` and take the dataset directory as an argument. Treat `data/` as read-only and untrusted.
 
 ## Definition of done (per task)
 1. Code + tests written; relevant `@submission` tests green locally.
