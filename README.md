@@ -121,6 +121,7 @@ These rules hold for every client: allergens and diet are checked by the server,
 | Claude Code | Help with implementation, code generation, testing and debugging |
 | ChatGPT (OpenAI) | Help with architecture reviews, technical decisions, code reviews and analysis of the evaluations |
 | Sarvam 105B | The provisional language model behind the Genie chat at runtime |
+| Codex | Used once for a read-only repository audit; no project code was authored. |
 
 The project owner directed and reviewed the implementation decisions, the integration choices and the final verification.
 
