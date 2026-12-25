@@ -14,8 +14,16 @@ export const MCP_TOKEN_DAYS = 30;
 export const MAX_ACTIVE_MCP_TOKENS = 5;
 export const MCP_TOKENS_PER_HOUR = 10;
 
-/** Control characters, line separators, and the marks that reorder text on screen. */
-const UNPRINTABLE = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+/** Control and format characters, line separators, and everything else that shows nothing (fillers, the braille blank). */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+/** Invisible characters that belong to what they follow: a joiner after a letter, its marks or an emoji; the emoji/text selector; a flag's tags. */
+const PART_OF_TEXT =
+  /(?<=[\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200c\u200d]|(?<=\p{Emoji})[\ufe0e\ufe0f]|(?<=\u{1f3f4})[\u{e0020}-\u{e007e}]+\u{e007f}/gu;
+const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
+const readable = (s: string) => {
+  const rest = s.replace(PART_OF_TEXT, '');
+  return !INVISIBLE.test(rest) && VISIBLE.test(rest);
+};
 const createSchema = z.strictObject({
   label: z
     .string()
@@ -25,7 +33,7 @@ const createSchema = z.strictObject({
         .string()
         .min(1, 'label must not be blank')
         .max(60, 'label must be at most 60 characters')
-        .refine((s) => !UNPRINTABLE.test(s), 'label must not contain control characters'),
+        .refine(readable, 'label must be visible text, without control or invisible characters'),
     )
     .optional(),
 });

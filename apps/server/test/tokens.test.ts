@@ -113,6 +113,22 @@ describe('create and list', () => {
     ['NUL', { label: 'a\u0000b' }],
     ['C1 control', { label: 'a\u0085b' }],
     ['bidi override', { label: 'a\u202eb' }],
+    ['only a zero-width space', { label: '\u200b' }],
+    ['only a joiner', { label: '\u200d' }],
+    ['only joiners and spaces', { label: '\u200c \u200d' }],
+    ['only a soft hyphen', { label: '\u00ad' }],
+    ['only a braille blank', { label: '\u2800' }],
+    ['only a Hangul filler', { label: '\u3164' }],
+    ['only a variation selector', { label: '\ufe0f' }],
+    ['only tag characters', { label: '\u{e0041}\u{e007f}' }],
+    ['only a combining mark', { label: '\u0301' }],
+    ['a zero-width space inside', { label: 'Cur\u200bsor' }],
+    ['a word joiner inside', { label: 'Cur\u2060sor' }],
+    ['a Hangul filler inside', { label: 'Cur\u3164sor' }],
+    ['a combining grapheme joiner inside', { label: 'Cur\u034fsor' }],
+    ['tag characters after a letter', { label: 'a\u{e0041}\u{e007f}' }],
+    ['a joiner after a space', { label: 'a \u200d b' }],
+    ['two joiners in a row', { label: 'क्\u200d\u200dष' }],
     ['not a string', { label: 5 }],
     ['unknown key: scopes', { scopes: ['admin'] }],
     ['unknown key: user_id', { user_id: randomUUID() }],
@@ -121,6 +137,25 @@ describe('create and list', () => {
     const p = await person();
     expect((await create(p, body)).status).toBe(400);
     expect(await list(p)).toEqual([]);
+  });
+
+  it('ordinary names are kept exactly: joiners in Indian scripts and Persian, emoji of every kind', async () => {
+    for (const names of [
+      ['क्\u200dष लैपटॉप', 'র\u200c্যাম', 'അവന്\u200d', 'می\u200cخواهم', 'Zoë’s Mac (2)'],
+      [
+        '👩🏽\u200d💻',
+        '❤\ufe0f\u200d🔥 home',
+        '1\ufe0f\u20e3',
+        '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}',
+        '7',
+      ],
+    ]) {
+      const p = await person();
+      for (const label of names) {
+        const r = await create(p, { label });
+        expect([r.status, r.json.label], label).toEqual([201, label]);
+      }
+    }
   });
 });
 
