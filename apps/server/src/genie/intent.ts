@@ -72,7 +72,7 @@ const MAX_INR = 2_147_483_647; // the column is a Postgres integer
 
 /** one number with what is glued to it: currency before, a shorthand suffix, currency after */
 const NUMBER =
-  /(?<![\w.,-])(?:(₹|rs\.?|inr)\s{0,3})?(\d+(?:,\d+)*(?:\.\d+)?)(?:\s?(k|thousand|hundred|lakhs?)\b)?(?:\s{0,3}(₹|\/-|rupees?\b|rs\b\.?|inr\b|bucks\b))?/g;
+  /(?<![\w.,-])(?:(₹|rs\.?|inr|\brupees?)\s{0,3})?(\d+(?:,\d+)*(?:\.\d+)?)(?:\s?(k|thousand|hundred|lakhs?)\b)?(?:\s{0,3}(₹|\/-|rupees?\b|rs\b\.?|inr\b|bucks\b))?/g;
 const WORD_NUMBER =
   /\b(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty)[ -](?:hundred|thousand)\b/g;
 /** what follows makes the number something other than money */
@@ -88,12 +88,13 @@ const ROUGH =
 const ROUGH_AFTER = /^\s*(?:or so\b|-?ish\b|approx|roughly|give or take)/;
 const RANGE_BEFORE = /\bbetween\s*$/;
 const RANGE_AFTER = /^\s*(?:-|–|to)\s*(?:₹|rs\.?|inr)?\s?\d/;
+const RANGE_OF_MONEY = /^\s*(?:-|–|to)\s*\d[\d,]*\s?(?:₹|\/-|rupees?|rs|inr|bucks)/;
 /** money words: enough on their own */
 const MONEY_CUE =
   /(?:(?<!over[\s-]?)\bbudget|\blimit(?:ed)?|\bcap(?:ped)?|\bceiling)(?:'s|[\w' ₹]{0,30}\b(?:is|of|to|at|it|be))?(?: (?:now|just|only|strictly))?(?:[\s:=]*| [-–] )$|\bmax(?:imum)? (?:spend|total|price)(?: of| is)?[\s:=]*$/;
 /** also used for time, distance and quantity: needs a currency, or a number that can only be money */
 const CUE =
-  /(?:\b(?:under|below|less than|less than or equal to|lower than|cheaper than|within|at (?:the )?most|no (?:more|higher|greater) than|max(?:imum|\.)?(?: of| is)?|up ?to|not? (?:be )?(?:over|above|more than|higher than|greater than)|make (?:it|that)|change (?:it|that) to|(?:raise|increase|lower|reduce|bring)(?: it| that)?(?: up| down)? to)|<=?|≤)\s*$/;
+  /(?:\b(?:under|below|less than|less than or equal to|lower than|cheaper than|within|at (?:the )?most|no (?:more|higher|greater) than|max(?:imum|\.)?(?: of| is)?|up ?to|not? (?:be )?(?:over|above|more than|higher than|greater than)|(?:make|keep) (?:it|that)(?: (?:to|at))?|change (?:it|that) to|(?:raise|increase|lower|reduce|bring)(?: it| that)?(?: up| down)? to)|<=?|≤)\s*$/;
 /** "over", "more than": a limit only when something before it says no */
 const OVER = /\b(?:over|above|beyond|more than|exceed(?:ing)?|cross(?:ing)?)\s*$/;
 const NEGATED =
@@ -101,10 +102,10 @@ const NEGATED =
 const UNDONE =
   /\b(?:not|(?:does ?n'?t|does not|do not|don'?t|need not|needn'?t) (?:have|need) to (?:be|stay))\s+(?:under|below|within|less than)\s*$|\b(?:no|not|nothing|never|don'?t)\b[\w' ]{0,25}\b(?:lower|cheaper) than\s*$/;
 const AFTER_CUE =
-  /^\s*(?:max(?:imum)?|tops|at (?:the )?most|(?:or|and) (?:less|below|under|lower)|budget|limit|cap|is (?:my|our|the) (?:max(?:imum)?|budget|limit|cap))\b/;
+  /^\s*(?:max(?:imum)?|tops|at (?:the )?most|(?:or|and) (?:less|below|under|lower)|budget|limit|cap|ke (?:andar|niche|neeche)|tak|se (?:kam|zyada nahi)|is (?:my|our|the) (?:max(?:imum)?|budget|limit|cap))\b/;
 /** the amount being replaced ("from 300 to 500", "not 300", "instead of 300") */
 const RETRACTED = /\b(?:instead of|rather than|not|from)\s*$/;
-const HAVE = /\b(?:have|got|spend|pay|only|just)\s*$/;
+const HAVE = /\b(?:have|got|spend|pay|afford|only|just)\s*$/;
 const DROPS =
   /\b(?:no|remove|drop|forget|ignore|without|lift|cancel|raise|increase)\b[\w' ]{0,15}\b(?:limit|cap|budget)\b/;
 const ANSWER =
@@ -253,7 +254,10 @@ export function parseLimit(
       isDishPrice(left, right, ctx.dishes ?? [])
     )
       each ||= PER.test(right);
-    else if ((range || rough || PER.test(right)) && (cue || money || (big && PER.test(right))))
+    else if (
+      (range || rough || PER.test(right)) &&
+      (cue || money || (big && PER.test(right)) || RANGE_OF_MONEY.test(right))
+    )
       unclear = true;
     else if (cue) {
       if (inr === null) unclear = true;

@@ -90,10 +90,22 @@ export async function loadMessages(db: Db, conversationId: string, limit = 60): 
   return first < 0 ? [] : all.slice(first);
 }
 /** Every message the person typed in this conversation, however old, and every line the server itself wrote (plain strings only). */
-export async function plainLines(db: Db, conversationId: string): Promise<{ role: 'user' | 'assistant'; text: string }[]> {
-  const { rows } = await db.query<{ role: 'user' | 'assistant'; text: string }>(
-    `SELECT role, content #>> '{}' AS text FROM messages
-     WHERE conversation_id = $1 AND role IN ('user', 'assistant') AND jsonb_typeof(content) = 'string' ORDER BY id`,
+/** The last thing the assistant said is a question about allergies. Objects are the server's own cards and turn records. */
+const ASKS_ALLERGIES = `(role = 'assistant' AND content::text ~* '(allerg|intoleran|avoid)[^.!?]*[?]')`;
+export async function askedAllergies(db: Db, conversationId: string): Promise<boolean> {
+  const { rows } = await db.query<{ asked: boolean }>(
+    `SELECT ${ASKS_ALLERGIES} AS asked FROM messages
+     WHERE conversation_id = $1 AND role IN ('user', 'assistant') AND jsonb_typeof(content) <> 'object' ORDER BY id DESC LIMIT 1`,
+    [conversationId],
+  );
+  return rows[0]?.asked ?? false;
+}
+export async function plainLines(db: Db, conversationId: string): Promise<{ role: 'user' | 'assistant'; text: string; asked: boolean }[]> {
+  const { rows } = await db.query<{ role: 'user' | 'assistant'; text: string; asked: boolean }>(
+    `SELECT role, content #>> '{}' AS text, asked FROM (
+       SELECT id, role, content, coalesce(lag(${ASKS_ALLERGIES}) OVER (ORDER BY id), false) AS asked FROM messages
+       WHERE conversation_id = $1 AND role IN ('user', 'assistant') AND jsonb_typeof(content) <> 'object'
+     ) m WHERE jsonb_typeof(content) = 'string' ORDER BY id`,
     [conversationId],
   );
   return rows;
