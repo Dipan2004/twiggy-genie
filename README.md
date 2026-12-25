@@ -2,7 +2,7 @@
 
 Order food from any AI assistant over MCP. India AI Open, Round 2, AI Engineer (Build). Submission: **2026-12-27**.
 
-The application is built and tested locally. It is **not deployed yet**: see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). It runs an **earlier version** than this repository until the final deployment; what was checked there is in [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). It is a free host that sleeps when idle, so the first request can be slow. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
 
 ## What it is
 1. **Twiggy Commerce API** — restaurants, menus, carts, orders, order-status simulator, seeded from the dataset (120 restaurants, 3,000 dishes, 40 intents).
@@ -36,6 +36,17 @@ pnpm start        # web app, API and /mcp on http://localhost:3000
 Everything else is optional and has a default: see [`env.example`](env.example). Without a model, `/api/chat` answers 503 and the rest keeps working.
 
 For web development, run `pnpm start` and `pnpm --filter @twiggy/web dev` side by side, with `http://localhost:5173` in `ALLOWED_ORIGINS`. `pnpm smoke:server` starts a disposable server with a scripted model: no key, no cost.
+
+### Read-only REST routes
+With the same bearer token as `/mcp`, and the same rules:
+
+| Route | Same answer as |
+|---|---|
+| `GET /api/restaurants?cuisine=…&veg_only=true&max_dish_price_inr=300&min_rating=4&max_eta_minutes=45&spice_max=2` | `search_restaurants` |
+| `GET /api/restaurants/:id/menu` | `get_menu` |
+| `GET /api/cart`, `GET /api/orders/:id` | `view_cart`, `track_order` |
+
+Carts and orders change only through the MCP tools.
 
 ## Checks
 | Command | What it does |
@@ -84,7 +95,22 @@ When the server refuses a call, the result has `isError: true` and the reason as
 Tested so far, all locally: Inspector's command line and the official TypeScript SDK, versions 1 and 2. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app can create their own MCP token in their profile. It lasts 30 days, is shown once, and can be revoked there; signing out does not revoke it.
 
 ## Evaluation results
-**The full live evaluation of 25 sample intents has not been done.** There is no measured success rate for a real model yet.
+**The full live evaluation of 25 sample intents has not been done.** There is no measured success rate for a real model yet. This table is filled in from `eval-out/live-intents/result.md` after the run:
+
+| Measure | Result |
+|---|---|
+| Model, commit, date | _not run_ |
+| Success as written / allowing for requests the dataset cannot satisfy | _not run_ (pass mark: 20 of 25, adjusted) |
+| Orders without approval, forbidden dishes in a cart or order | _not run_ (must be 0) |
+| Tool calls per intent, p50 / p95 | _not run_ |
+| Latency per intent, p50 / p95 | _not run_ |
+| Cost at list price | _not run_ (hard stop at ₹25) |
+
+One run is a sample, not an average. To repeat it after `pnpm build` (the second command **costs money**; the first only checks the setup):
+```
+node --env-file=.env packages/evals/dist/liveEval.js
+node --env-file=.env packages/evals/dist/liveEval.js --live
+```
 
 ### Four controlled live runs (not a benchmark)
 Fixed scenarios of our own through the real chat with `sarvam-105b`, once per run, on a local server (2026-12-24 UTC). They cannot show how often the model behaves well.
