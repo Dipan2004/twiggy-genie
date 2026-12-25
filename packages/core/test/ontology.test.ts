@@ -8,6 +8,7 @@ import {
   deriveAllergenSets,
   dietAllows,
   normalizeAllergens,
+  normalizeDiet,
   ontologyManifest,
   type Diet,
 } from '../src/index.js';
@@ -56,6 +57,53 @@ describe('normalizeAllergens', () => {
     [['sesame'], ['sesame']], // unknown terms are KEPT so they block, never dropped
     [['', '  '], []],
   ])('%j -> %j', (raw, expected) => expect(normalizeAllergens(raw)).toEqual(expected));
+
+  it.each([
+    ['peanut', 'groundnuts, Moongfali, moongphali, mungphali, peanut butter'],
+    ['tree_nut', 'tree nuts, tree-nuts, treenut, cashews, almond, walnuts, pistachio, kaju, badam'],
+    [
+      'dairy',
+      'dairy products, dudh, Cheese, paneer, butter, ghee, curd, dahi, yoghurt, lactose intolerant',
+    ],
+    ['gluten', 'atta, Wheat Flour, sooji, semolina, barley, rye, celiac, coeliac'],
+    ['soy', 'soya, soybean, soybeans, soya bean, tofu, soy sauce'],
+    ['egg', 'eggs, Anda, ande, egg whites'],
+    ['shellfish', 'prawns, shrimps, crabs, lobster, jhinga, crustaceans'],
+    ['fish', 'machli, machhli'],
+  ])('%s: %s', (want, words) => {
+    for (const w of words.split(', ')) expect(normalizeAllergens([w]), w).toEqual([want]);
+  });
+  it('a word that can mean two allergens means both', () => {
+    expect(normalizeAllergens(['nut'])).toEqual(['peanut', 'tree_nut']);
+    expect(normalizeAllergens(['Seafood'])).toEqual(['fish', 'shellfish']);
+  });
+  it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf'])(
+    '%j is no alias and no diet: kept as an unknown allergen that blocks every dish',
+    (word) => {
+      const [kept] = normalizeAllergens([word]);
+      expect(kept).toBe(word.toLowerCase());
+      expect(checkAllergens([word], stored(rawDishes[0]!))).toMatchObject({
+        ok: false,
+        code: 'ALLERGEN_UNVERIFIABLE',
+        unknown: [kept],
+      });
+      expect(normalizeDiet(word)).toBeNull();
+    },
+  );
+  it('close to a known word is not known: it stays as typed and blocks', () => {
+    const words = [
+      'peanutt',
+      'coconut',
+      'sesame',
+      'til',
+      'mustard',
+      'squid',
+      'gluten_free',
+      'nutmeg',
+    ];
+    expect(normalizeAllergens(words)).toEqual(words);
+    for (const w of words) expect(checkAllergens([w], stored(rawDishes[0]!)).ok, w).toBe(false);
+  });
 });
 
 describe('deriveAllergenSets', () => {

@@ -537,10 +537,10 @@ describe.each(['constructor', '__proto__'])('the word %j', (word) => {
     ['profile', profileWith, 200],
     ['evaluation token', evalWith, 200],
   ] as const;
-  it.fails.each(planes)('as a diet is a 400: %s', async (_, send) => {
+  it.each(planes)('as a diet is a 400: %s', async (_, send) => {
     expect((await send({ diet: word })).status).toBe(400);
   });
-  it.fails.each(planes)('as an allergen is just an unknown one: %s', async (_, send, good) => {
+  it.each(planes)('as an allergen is just an unknown one: %s', async (_, send, good) => {
     expect((await send({ allergens: [word] })).status).toBe(good);
   });
 });

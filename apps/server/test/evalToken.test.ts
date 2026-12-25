@@ -157,7 +157,7 @@ describe('lenient input (P0-02)', () => {
       'sesame',
       'x',
       'peanut',
-      'tree_nuts',
+      'tree_nut',
       'ünï_cødé',
       "';_drop_table_users;_",
     ]);

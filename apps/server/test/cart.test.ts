@@ -233,6 +233,19 @@ describe('blocked dishes never enter the cart (policy sweep, end to end)', () =>
     expect((await viewCart(h.pool, u.id)).cart.items).toEqual([]);
     expect(await version(u)).toBeUndefined(); // the failed add rolled back, even the cart row
   });
+  it.each(['constructor', '__proto__', 'toString'])(
+    'an allergen called %j is just an unknown one: it blocks the dish, never a 500',
+    async (word) => {
+      const u = await user({ allergens: [word] });
+      const r = await addErr(u, { dish_id: await dish(OPEN) });
+      expect(r.code).toBe('ALLERGEN_UNVERIFIABLE');
+    },
+  );
+  it('a common spelling blocks as the allergen itself, not as an unknown one', async () => {
+    const d = await dish(`${OPEN} AND d.allergens_present = '{dairy}'`);
+    const u = await user({ allergens: ['Paneer', 'soya'] });
+    expect((await addErr(u, { dish_id: d })).code).toBe('ALLERGEN_BLOCKED');
+  });
   it('an uncovered allergen (sesame) is ALLERGEN_UNVERIFIABLE for every dish', async () => {
     const u = await user({ allergens: ['sesame'] });
     expect((await addErr(u, { dish_id: await dish(OPEN) })).code).toBe('ALLERGEN_UNVERIFIABLE');

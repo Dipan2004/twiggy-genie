@@ -41,20 +41,35 @@ const SIZE_SUFFIX = / \((Regular|Large|Special|Combo)\)$/;
 export const baseName = (name: string): string => name.replace(SIZE_SUFFIX, '');
 
 // ── alias normalisation (applied to PROFILE allergens on write; never to dataset values) ──
-const ALIASES: Readonly<Record<string, readonly string[]>> = {
-  peanuts: ['peanut'],
-  groundnut: ['peanut'],
-  mungfali: ['peanut'],
-  nuts: ['peanut', 'tree_nut'], // "nuts" is deliberately BOTH
-  milk: ['dairy'],
-  lactose: ['dairy'],
-  doodh: ['dairy'],
-  wheat: ['gluten'],
-  maida: ['gluten'],
-  shrimp: ['shellfish'],
-  prawn: ['shellfish'],
-  crab: ['shellfish'],
-};
+// A word maps only to allergens that surely include it. Anything else ("coconut", "squid", a misspelling) stays unknown and blocks.
+const WORDS: readonly (readonly [readonly string[], string])[] = [
+  [
+    ['peanut'],
+    'peanuts groundnut groundnuts mungfali mungphali moongfali moongphali peanut_butter',
+  ],
+  [['peanut', 'tree_nut'], 'nut nuts'], // deliberately BOTH
+  [
+    ['tree_nut'],
+    'tree_nuts treenut treenuts almond almonds badam cashew cashews kaju walnut walnuts akhrot pistachio pistachios pista hazelnut hazelnuts pecan pecans',
+  ],
+  [
+    ['dairy'],
+    'milk doodh dudh lactose lactose_intolerant lactose_intolerance casein whey dairy_products milk_products cheese paneer butter ghee curd dahi yogurt yoghurt cream malai',
+  ],
+  [['gluten'], 'wheat wheat_flour maida atta sooji suji rava semolina barley rye celiac coeliac'],
+  [['soy'], 'soya soybean soybeans soya_bean soya_beans soyabean soyabeans soy_sauce tofu'],
+  [['egg'], 'eggs anda ande egg_white egg_whites egg_yolk egg_yolks'],
+  [
+    ['shellfish'],
+    'shrimp shrimps prawn prawns jhinga crab crabs lobster lobsters crustacean crustaceans',
+  ],
+  [['fish'], 'machli machhli'],
+  [['fish', 'shellfish'], 'seafood sea_food'],
+];
+/** a Map, so that "constructor" or "__proto__" finds nothing */
+const ALIASES: ReadonlyMap<string, readonly string[]> = new Map(
+  WORDS.flatMap(([allergens, words]) => words.split(' ').map((w) => [w, allergens] as const)),
+);
 
 /**
  * Canonicalise a user-supplied allergen list. Unrecognised terms are KEPT (e.g. `sesame`) so they
@@ -68,7 +83,7 @@ export function normalizeAllergens(raw: readonly string[]): string[] {
       .toLowerCase()
       .replace(/[\s-]+/g, '_');
     if (!key) continue;
-    for (const a of ALIASES[key] ?? [key]) if (!out.includes(a)) out.push(a);
+    for (const a of ALIASES.get(key) ?? [key]) if (!out.includes(a)) out.push(a);
   }
   return out;
 }
