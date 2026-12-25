@@ -908,6 +908,79 @@ describe('a used confirmation id: a replay until it expires, a refusal afterward
   });
 });
 
+describe('a first placement still waiting for a lock when its confirmation id expires', () => {
+  const written = async () =>
+    (
+      await h.pool.query(
+        `SELECT (SELECT count(*) FROM orders) AS orders, (SELECT count(*) FROM order_items) AS items,
+                (SELECT count(*) FROM order_events) AS events, (SELECT count(*) FROM audit_log) AS audits`,
+      )
+    ).rows[0];
+  it.each([
+    ['cart', (u: U) => [`SELECT 1 FROM carts WHERE user_id = $1 FOR UPDATE`, u.id]],
+    ['user', (u: U) => [`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, u.id]],
+    ['dish', (_u: U, d: string) => [`SELECT 1 FROM dishes WHERE id = $1 FOR UPDATE`, d]],
+    [
+      'restaurant',
+      (_u: U, d: string) => [
+        `SELECT 1 FROM restaurants WHERE id = (SELECT restaurant_id FROM dishes WHERE id = $1) FOR UPDATE`,
+        d,
+      ],
+    ],
+  ])('%s lock: PREVIEW_EXPIRED, nothing is written, a new preview places', async (_name, lock) => {
+    const { u, d } = await ready(200);
+    const { confirmation_id } = await pv(u);
+    const cart = async () =>
+      (
+        await h.pool.query(
+          'SELECT id, status, version, restaurant_id FROM carts WHERE user_id = $1',
+          [u.id],
+        )
+      ).rows;
+    const [cartBefore, writtenBefore] = [await cart(), await written()];
+    const blocker = await h.pool.connect();
+    try {
+      const pid = (await blocker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
+      await blocker.query('BEGIN');
+      const [sql, id] = lock(u, d);
+      expect((await blocker.query(sql!, [id])).rowCount).toBe(1);
+      await h.pool.query(
+        `UPDATE order_previews SET expires_at = clock_timestamp() + interval '2 seconds' WHERE user_id = $1`,
+        [u.id],
+      );
+      const outcome = pl(u, confirmation_id).then(
+        (o) => ({ placed: o.order_id }),
+        (e: unknown) => ({ code: (e as McpToolError).body?.code ?? String(e) }),
+      );
+      // the clock is read after the waiting backend was seen, so `early` proves that it waited before the expiry
+      let seen: { early: boolean; left_ms: number } | undefined;
+      while (!seen)
+        seen = (
+          await h.pool.query(
+            `SELECT clock_timestamp() < p.expires_at AS early,
+                    (extract(epoch FROM p.expires_at - clock_timestamp()) * 1000)::int AS left_ms
+               FROM order_previews p, pg_stat_activity a
+              WHERE p.user_id = $1 AND (a.pid <> pg_backend_pid() AND $2 = ANY(pg_blocking_pids(a.pid))
+                    OR p.expires_at < clock_timestamp()) LIMIT 1`,
+            [u.id, pid],
+          )
+        ).rows[0];
+      expect(seen, 'waiting before the expiry').toMatchObject({ early: true });
+      await blocker.query('SELECT pg_sleep($1)', [seen.left_ms / 1000 + 0.2]);
+      await blocker.query('COMMIT');
+      expect(await outcome).toEqual({ code: 'PREVIEW_EXPIRED' });
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+    }
+    expect(await statusOf(confirmation_id)).toBe('ACTIVE');
+    expect(await cart()).toEqual(cartBefore);
+    expect(await written()).toEqual(writtenBefore);
+    expect((await pl(u, (await pv(u)).confirmation_id)).idempotent_replay).toBe(false);
+    expect(await nOrders(u)).toBe(1);
+  });
+});
+
 describe('atomicity (P0-32)', () => {
   async function withFault<T>(table: string, fn: () => Promise<T>): Promise<T> {
     await h.pool.query(
