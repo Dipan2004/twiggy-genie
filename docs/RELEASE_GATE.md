@@ -21,13 +21,18 @@ Release is blocked until every M row says **Verified**. Only the integration lea
 | T2 Exact, single-turn consent | Accepted locally | `ecec779`, `b78f202`, `d8f639a` | `acceptance/consent.test.ts` (49 tests), first rejected with three defects; `approvalTurn.test.ts` |
 | T3 Complete tool output, allergens per dish | Accepted locally | `9021b2d` | `acceptance/ordersAndOutput.test.ts` |
 | T4 Allergy words | Accepted locally | `0df4466` | `acceptance/accountsAndTokens.test.ts`, `ontology.test.ts`; some spellings written apart ("soy bean") still block every dish, being added; the seed hash is unchanged, so no reseed |
-| T5 Allergies and diet stated in chat | Built, not verified | `b721071` | `chatRestrictions.test.ts`, `restrictionsIntent.test.ts`. Known gap: a bare "peanuts" answering "any allergies?" |
-| T6 Budget phrases | Built, not verified | `cb54ca7` | `budgetIntent.test.ts` |
-| T11 Personal MCP tokens | Accepted locally, follow-up open | `8dfb288`, `52cecf2`, `cef0615` | `acceptance/accountsAndTokens.test.ts`; both fixes passed their re-test. Owner decision 2026-12-25: the unanswered spending-limit question stays in Genie chat; saved budget, allergies, diet and high value are tested for personal tokens. The token page text is to do |
-| T12 Load gate and city-only search | Built, not verified | `99aeeb1` | `mcpGate.test.ts`, 1,120 searches equal to the old code; A91 for the load run. The chat queue is to do |
+| T5 Allergies and diet stated in chat | Fixed after rejection, to be re-tested | `b721071`, `8cbc87c` | First independent test rejected it: about 30 missed wordings and a slow input. All now pass in `acceptance/chatRestrictions.test.ts`; one minor over-block stays an expected failure |
+| T6 Budget phrases | Fixed after rejection, to be re-tested | `cb54ca7`, `8cbc87c` | "under rupees 500" was ignored; fixed. The card now says how much an order is over the saved budget |
+| T11 Personal MCP tokens | Accepted locally | `8dfb288`, `52cecf2`, `cef0615` | `acceptance/accountsAndTokens.test.ts`; both fixes passed their re-test. Owner decision 2026-12-25: the unanswered spending-limit question stays in Genie chat; saved budget, allergies, diet and high value are tested for personal tokens. The token page says so |
+| T7 Real-model evaluation runner | Fixed after rejection, not run on a model | `f4a63bc`, `af797b6` | The independent test found that a damaged or removed spend file lifted the ₹25 cap; now it refuses. `liveEvalAcceptance.test.ts`. No paid call was made |
+| T10 `qty` and `restaurant_id` on `add_to_cart` | Built, not verified | see `git log` | `cart.test.ts` |
+| T12 Load gate, chat queue and city-only search | Built, not verified | `99aeeb1`, `8cbc87c` | `mcpGate.test.ts`, 1,120 searches equal to the old code; A91 for the load run, A93 for the chat queue (`genie.test.ts`) |
 | T13 Safe retries | Accepted locally | `b8c9655`, `f435fa0` | `acceptance/chatRetry.test.ts`, which also pins the known limits; `genieRetry.test.ts` |
-| T15 Continuous integration | Green; response headers not started | `396d5ec`, `2cd6a1f` | Run 51805025440 on `6d0f1d2`: static, tests, acceptance and scripted-eval all passed |
+| T14 Outage answers and request logs | Built, not verified | `18bd84e` | `outage.test.ts`; A94 |
+| T15 Continuous integration and response headers | CI green on `6d0f1d2`; headers built, not verified | `396d5ec`, `2cd6a1f` | Run 51805025440: static, tests, acceptance and scripted-eval all passed. Headers: `web.test.ts` |
+| T17 `spice_max` and the swap | Built, not verified | see `git log` | `catalog.test.ts`, `genie.test.ts` with a scripted model; a real model was not tried |
 | T18 Supported city at signup | Accepted locally | `9429c60` | `acceptance/accountsAndTokens.test.ts` |
+| T19 Read-only restaurant routes | Built, not verified | see `git log` | `restaurants.test.ts`: 30 searches and 10 menus equal to the MCP tools |
 | T20 Expired confirmation ids | Accepted locally | `7ee79af`, `729389f` | `acceptance/ordersAndOutput.test.ts`: first use held past expiry by a cart, user, dish or restaurant lock, 20 parallel placements, replay before and after expiry |
 
 ## Last full local run
