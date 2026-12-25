@@ -156,6 +156,11 @@ function McpTokens() {
         An assistant with this token can place orders as you. The Genie&apos;s confirmation step
         does not apply there. Revoke a token as soon as you stop using it.
       </p>
+      <p>
+        Your saved budget, allergies and diet apply there too, and so does the check for large
+        orders. What you only said in a Genie chat does not: an allergy or diet you did not save, or
+        a spending limit Genie is still asking you about. Save it to your profile first.
+      </p>
       <form className="profile" onSubmit={create} aria-label="New token">
         <Field label="Name for the token" hint="Optional, for example Claude Code on my laptop">
           {(p) => <input {...p} name="label" maxLength={60} autoComplete="off" />}

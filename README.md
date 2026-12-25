@@ -110,7 +110,8 @@ No model passed our separate model benchmark, including the one in use: [docs/EV
 ## Safety limits
 - **A confirmation id is not consent.** It proves that a valid, unexpired preview exists and that the cart, prices and address have not changed since. It does not prove that a person saw the preview or agreed to it.
 - **Genie asks a person.** In our web chat the server passes on an order only after the signed-in user has typed a clear yes to the current preview or pressed Approve. The model cannot create that approval.
-- **Other MCP clients get no such guarantee.** A client with a valid token can call `preview_order` and then `place_order` without asking anyone. Whether a person is asked depends on that client. This includes the personal MCP tokens from the profile page: an assistant that has one can place orders as you.
+- **Other MCP clients get no such guarantee.** A client with a valid token can call `preview_order` and then `place_order` without asking anyone. Whether a person is asked depends on that client. This includes the personal MCP tokens from the profile page: an assistant that has one can place orders as you. Your saved budget, allergies, diet and the high-value check still apply to it. What was only said in a Genie chat does not: an allergy or diet you did not save, or a spending-limit question you have not answered.
+- **Allergies typed in chat are read from words.** The server blocks them for that conversation, and when it is unsure it blocks more, but it can miss an unusual wording. An allergy saved on the profile does not depend on wording.
 - **Spending limits.** The web assistant reads a limit from your own words ("under ₹300") and the server enforces it; if it is unclear it asks, and the preview shows the limit that applied. Other MCP clients must pass the limit themselves (`order_cap_inr` or `max_total_inr`): the server enforces only the limits it is given.
 
 These rules hold for every client: allergens and diet are checked by the server, and an allergen that cannot be verified is blocked; closed restaurants cannot take orders; the total never exceeds the limit that applies.
@@ -131,4 +132,4 @@ See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md`
 ## Status
 Built and tested locally, including the production build on Linux. An interim version runs on Render and Neon and passed the submission suite there (`docs/RELEASE_GATE.md`). Not yet measured: a cold start on that host. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
 
-Not done: the live evaluation of 25 intents, live order tracking pushed to the page (it polls instead), and continuous integration.
+Not done: the live evaluation of 25 intents, and live order tracking pushed to the page (it polls instead).
