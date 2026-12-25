@@ -17,6 +17,7 @@ import {
   ownsConversation,
   previewByConfirmation,
   previewById,
+  userTextsBetween,
   withConversationTurn,
   type Pool,
   type Tx,
@@ -38,7 +39,7 @@ import {
   type TurnResult,
 } from '../genie/agent.js';
 import { APPROVE_CLICK_TEXT, resultsOf, toDisplay } from '../genie/display.js';
-import { ACK_HIGH_VALUE, ACK_OVER_BUDGET, isApproval, isClearCart } from '../genie/intent.js';
+import { ACK_HIGH_VALUE, ACK_OVER_BUDGET, isClearCart, readApproval } from '../genie/intent.js';
 import { hearLimit, limitStillOpen, OFFERS, overLimitText } from '../genie/limit.js';
 import { HttpError, parse, readJson } from '../http.js';
 import { cookieAuth, originCheck, type Env } from '../middleware/auth.js';
@@ -49,6 +50,8 @@ const body = z
     message: z.string().trim().min(1).max(2000).optional(),
     /** the Approve button on the latest preview card */
     approve: z.boolean().optional(),
+    /** with `approve`: the preview the button was on. If it is not the latest one shown, nothing is approved. */
+    preview_id: z.uuid().optional(),
     /** with `approve`: the extra confirmations the human ticked */
     acknowledge: z
       .array(z.enum(['over_budget', 'high_value']))
@@ -68,7 +71,10 @@ const body = z
   .refine(
     (v) =>
       v.cart !== undefined
-        ? v.message === undefined && v.approve === undefined && v.acknowledge === undefined
+        ? v.message === undefined &&
+          v.approve === undefined &&
+          v.acknowledge === undefined &&
+          v.preview_id === undefined
         : v.message !== undefined || v.approve === true,
     'send a message, approve, or one cart action',
   );
@@ -176,6 +182,8 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
           convId,
           config.genieTurnTimeoutMs,
           async (tx) => {
+            // an approval lives for the one message that gave it (A86): whatever this message says, earlier ones are void
+            await invalidateApprovals(tx, convId);
             const mcp = {
               url: config.genieMcpUrl,
               token: agentToken.token,
@@ -183,7 +191,6 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
             };
             if (cartAction || !llm) {
               const done = cartAction && (await runCartAction(mcp, cartAction).catch(() => null));
-              await invalidateApprovals(tx, convId); // even after a failure: some lines may already be gone
               if (!done)
                 return {
                   ...NOTHING,
@@ -203,7 +210,6 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
             const messageId = await appendMessage(tx, convId, 'user', userText);
             const limit = await hearLimit(pool, userId, userText, asked);
             const note = limit.kind === 'clear' ? limit.note : undefined;
-            if (limit.kind !== 'none') await invalidateApprovals(tx, convId);
             // unclear, or the question is still unanswered (a preview, a yes, the Approve click): ask, and do nothing else
             if (limit.kind === 'unclear') {
               await appendMessage(tx, convId, 'assistant', limit.question);
@@ -216,7 +222,8 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
                 userId,
                 messageId,
                 text: userText,
-                click: req.approve === true,
+                click: req.approve === true && req.message === undefined, // words, if any, are what counts
+                clickedPreview: req.preview_id,
                 ack: req.acknowledge ?? [],
               });
 
@@ -227,7 +234,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
                 llm,
                 mcp,
                 approvals: {
-                  live: (id) => liveApproval(tx, convId, userId, id),
+                  live: (id) => liveApproval(tx, convId, userId, id, messageId),
                   cartChanged: async () => void (await invalidateApprovals(tx, convId)),
                 },
                 system: systemPrompt({ spicyMin: config.spicyMin }),
@@ -384,9 +391,10 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
 }
 
 /**
- * The only place an approval is created. It needs: the human's own message is a plain yes (or the Approve click), and the
- * latest card the conversation SHOWED is a preview that is still live. Extra confirmations (over budget, high value) are
- * approved only if the human said so or ticked them.
+ * The only place an approval is created. It needs: the human's own message is a plain yes (or the Approve click on that very
+ * card), and the latest card the conversation SHOWED is a preview that is still live. A bare "yes" also needs that nothing but
+ * approvals was said since the card: after other talk it may answer another question ("shall I add a lassi?"). Extra
+ * confirmations (over budget, high value) are approved only if the human said so or ticked them.
  */
 async function approveIfHumanSaidYes(
   tx: Tx,
@@ -396,13 +404,24 @@ async function approveIfHumanSaidYes(
     messageId: number;
     text: string;
     click: boolean;
+    clickedPreview: string | undefined;
     ack: string[];
   },
 ): Promise<void> {
   const card = await latestCard(tx, a.convId);
   if (!card || card.kind !== 'preview') return;
   const p = await previewById(tx, a.userId, String(card.preview_id));
-  if (!p?.live || (!a.click && !isApproval(a.text, p.total_inr))) return;
+  if (!p?.live) return;
+  if (a.click) {
+    if (a.clickedPreview !== undefined && a.clickedPreview !== p.id) return;
+  } else {
+    const said = readApproval(a.text, p.total_inr);
+    if (!said) return;
+    if (said === 'yes') {
+      const since = await userTextsBetween(tx, a.convId, card.message_id, a.messageId);
+      if (!since.every((t) => t === APPROVE_CLICK_TEXT || readApproval(t, p.total_inr))) return;
+    }
+  }
   const said = (kind: 'over_budget' | 'high_value', re: RegExp) =>
     a.click ? a.ack.includes(kind) : re.test(a.text);
   const over = p.needs_over_budget_ok ? said('over_budget', ACK_OVER_BUDGET) : false;

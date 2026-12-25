@@ -157,6 +157,7 @@ export function PreviewCardView({
           onClick={() =>
             onApprove({
               approve: true,
+              preview_id: card.preview_id,
               acknowledge: [
                 ...(over ? (['over_budget'] as const) : []),
                 ...(high ? (['high_value'] as const) : []),

@@ -78,7 +78,7 @@ const refusal = {
   error: {
     code: 'APPROVAL_REQUIRED',
     message:
-      'The user has not approved this exact preview yet. Show the preview and wait for the user to say yes in their own message. If the preview is over budget or high value, they must say so in that message.',
+      'The user has not approved this exact preview in their latest message. An earlier yes does not count. Show the preview with preview_order and wait for the user to answer with a plain yes and nothing else. If the preview is over budget or high value, they must say so in that message.',
   },
 };
 

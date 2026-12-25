@@ -307,6 +307,7 @@ describe('chat', () => {
     await screen.findByText('Placed!');
     expect(calls.filter((c) => c.key === 'POST /api/chat').at(-1)?.body).toEqual({
       approve: true,
+      preview_id: 'p1',
       acknowledge: [],
       conversation_id: 'c1',
     });

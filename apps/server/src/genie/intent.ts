@@ -1,30 +1,36 @@
 /**
  * What the HUMAN said, read from their raw message. The model's words never reach these functions.
- * An approval is a short, plain "yes"; anything with a negation, a change of mind or a condition is not one.
+ * An approval is a closed list (A86): every word of the message must belong to one of the phrases below. A message that asks for
+ * anything else ("ok make it two", "yes and add a lassi") has a word that does not, so it is not an approval.
  */
 const YES =
-  /^(yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|approve|approved|go ahead|place it|place the order|order it|do it|please do|looks good|that'?s fine)\b/i;
-const NO =
-  /\b(no|nope|not|don'?t|do not|wait|stop|cancel|but|however|change|instead|never|hold on)\b/i;
-/** a question or a condition is not a yes, even if it starts with one ("ok so what is the ETA, then maybe yes") */
-const HEDGE =
-  /\?|\b(maybe|what|when|how|why|which|where|who|could|would|should|if|first|before|after|until|later|tell|show|whatever)\b/i;
-/** nor is a spending limit, in digits or in words. "over budget" is not one: it is the acknowledgement below. */
-const LIMIT =
-  /\b(under|below|within|less than|at most|max|maximum|up ?to|limit|cap|only|spend)\b|(?<!over[\s-]?)\bbudget\b/i;
-/** `total` is the previewed total: the one number a yes may repeat. */
-export const isApproval = (text: string, total?: number): boolean => {
-  const s = text.trim();
-  return (
-    s.length > 0 &&
-    s.length <= 80 &&
-    YES.test(s) &&
-    !NO.test(s) &&
-    !HEDGE.test(s) &&
-    !LIMIT.test(s) &&
-    [...numbersIn(s)].every((n) => n === total)
-  );
-};
+  "yes|yeah|yep|yup|sure|ok|okay|(?:i )?confirm|confirmed|(?:i )?approve|approved|go ahead|do it|please do|looks good|that(?:'s| is) fine|" +
+  '(?:order|confirm|approve) (?:it|this|that)(?: now)?|order now';
+/** names the order itself, so it cannot be the answer to some other question */
+const ORDER =
+  '(?:place it|place order|(?:place|confirm|approve) (?:the|this|my) order)(?: now)?|confirm order';
+const TOTAL = '(?:for )?(?:₹|rs\\.?|inr)? ?\\d[\\d,]*(?: ?(?:rupees|rs|inr)\\b)?';
+const PLAIN_YES = new RegExp(`^(?:(?:and )?(?:${YES}|${ORDER}|${TOTAL}|please)(?:[ ,.!]+|$))+$`);
+const HAS_YES = new RegExp(`\\b(?:${YES}|${ORDER})\\b`);
+const HAS_ORDER = new RegExp(`\\b(?:${ORDER})\\b`);
+/** "over budget is fine", "I accept this high value order": goes with a yes, and is not one */
+const ACK =
+  /\b(?:i (?:accept|confirm|know) )?(?:(?:it is|it's|this is) )?(?:(?:the|this|a) )?(?:over[ -]?budget|high[ -]?value)(?: order)?(?: is (?:fine|ok|okay))?\b/g;
+
+/**
+ * null: not an approval. 'order': it names the order (or what is special about it). 'yes': a bare yes, which only means the
+ * preview when nothing else was talked about since. `total`: the previewed total, the one number an approval may repeat.
+ */
+export function readApproval(text: string, total?: number): 'yes' | 'order' | null {
+  if (text.length > 120) return null;
+  const said = text.trim().toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ');
+  const rest = said.replace(ACK, ',').replace(/^[ ,.!]+/, '');
+  if (!PLAIN_YES.test(rest) || !HAS_YES.test(rest)) return null;
+  if (![...numbersIn(rest)].every((n) => n === total)) return null;
+  return HAS_ORDER.test(rest) || said.search(ACK) >= 0 ? 'order' : 'yes';
+}
+export const isApproval = (text: string, total?: number): boolean =>
+  readApproval(text, total) !== null;
 
 /** An order that needs an extra confirmation is approved for it only if the human SAYS so (A59), or ticks it on the Approve click. */
 export const ACK_OVER_BUDGET = /over[\s-]?budget/i;

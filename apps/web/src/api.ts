@@ -124,6 +124,8 @@ export interface Acting {
   conversation_id?: string;
   message?: string;
   approve?: boolean;
+  /** the preview the Approve button was on */
+  preview_id?: string;
   acknowledge?: ('over_budget' | 'high_value')[];
   /** the cart panel's buttons */
   cart?: 'clear' | { dish_id: string; beneficiary: string };

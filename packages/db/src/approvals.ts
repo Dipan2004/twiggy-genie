@@ -140,29 +140,52 @@ export async function previewById(db: Db, userId: string, id: string): Promise<P
   return rows[0] ?? null;
 }
 
+/** What the person typed in this conversation after message `after` and before message `before`. */
+export async function userTextsBetween(
+  db: Db,
+  conversationId: string,
+  after: number,
+  before: number,
+): Promise<string[]> {
+  const { rows } = await db.query<{ t: string }>(
+    `SELECT content #>> '{}' AS t FROM messages
+     WHERE conversation_id = $1 AND role = 'user' AND id > $2 AND id < $3 ORDER BY id`,
+    [conversationId, after, before],
+  );
+  return rows.map((r) => r.t);
+}
+
+/** One row per preview: approving the same preview again renews it, bound to the newest message that approved. */
 export async function createApproval(
   db: Db,
   a: { conversationId: string; previewId: string; sourceMessage: number; overBudgetOk: boolean; highValueOk: boolean },
 ): Promise<void> {
   await db.query(
     `INSERT INTO conversation_approvals (conversation_id, preview_id, source_message, over_budget_ok, high_value_ok)
-     VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (conversation_id, preview_id) DO UPDATE
+       SET source_message = EXCLUDED.source_message, over_budget_ok = EXCLUDED.over_budget_ok,
+           high_value_ok = EXCLUDED.high_value_ok, created_at = now(), invalidated_at = NULL`,
     [a.conversationId, a.previewId, a.sourceMessage, a.overBudgetOk, a.highValueOk],
   );
 }
-/** A human approval that is still valid for THIS confirmation id: not invalidated, and the preview still ACTIVE and unexpired. */
+/**
+ * The approval given by message `sourceMessage` (the one this turn answers) for THIS confirmation id: not invalidated, and the
+ * preview still ACTIVE and unexpired. An approval from any earlier message finds nothing.
+ */
 export async function liveApproval(
   db: Db,
   conversationId: string,
   userId: string,
   rawConfirmation: string,
+  sourceMessage: number,
 ): Promise<{ previewId: string; overBudgetOk: boolean; highValueOk: boolean } | null> {
   const { rows } = await db.query<{ id: string; over_budget_ok: boolean; high_value_ok: boolean }>(
     `SELECT p.id, a.over_budget_ok, a.high_value_ok
      FROM conversation_approvals a JOIN order_previews p ON p.id = a.preview_id
-     WHERE a.conversation_id = $1 AND a.invalidated_at IS NULL
+     WHERE a.conversation_id = $1 AND a.invalidated_at IS NULL AND a.source_message = $4
        AND p.token_hash = $2 AND p.user_id = $3 AND p.status = 'ACTIVE' AND p.expires_at > now()`,
-    [conversationId, sha(rawConfirmation), userId],
+    [conversationId, sha(rawConfirmation), userId, sourceMessage],
   );
   const r = rows[0];
   return r ? { previewId: r.id, overBudgetOk: r.over_budget_ok, highValueOk: r.high_value_ok } : null;

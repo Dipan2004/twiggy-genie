@@ -1884,7 +1884,8 @@ describe('T16 web plane: cookie-only read routes, history, results, streaming, b
     await say(h, u, 'add that', conv); // refused by the server
     expect((await tools()).at(-1)!.tools).toEqual([{ tool: 'add_to_cart', ok: false }]);
     script = thenSay('place_order', (c) => ({ confirmation_id: c.confirmation }), 'x');
-    expect((await say(h, u, 'yes', conv)).json.order).not.toBeNull();
+    // a bare "yes" after "add that" would not be an answer to the preview (A86)
+    expect((await say(h, u, 'yes, place the order', conv)).json.order).not.toBeNull();
     expect((await tools()).at(-1)!.tools).toEqual([{ tool: 'place_order', ok: true }]);
   });
 
