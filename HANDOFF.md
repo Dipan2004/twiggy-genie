@@ -78,6 +78,7 @@ The importer **aborts** (non-zero exit, no rows committed) unless every assertio
 | `POST /api/eval/token` | none | **Mandatory contract.** Response is **exactly** `{"token":"…"}`, HTTP 200. Lenient input per v2 §7: diet: the brief's four values `veg`/`jain`/`eggetarian`/`nonveg` are canonical, plus case-insensitive aliases (`vegetarian`, `non-veg`, `non_vegetarian`, `egg`→`eggetarian`, `any`); optional `address` (non-blank text ≤ 300 characters, stored as `delivery_address`; if omitted, NULL); `allergens` defaults to `[]` and **arbitrary strings are accepted** (known aliases normalised; unknown ones kept as `unverifiable`, never a 500); city case-normalised, unknown city accepted (empty search, not an error); `budget` optional. Invalid diet → 400. **No per-IP rate limit.** Protect with a cap on live eval users (e.g. 5,000) plus GC of expired eval users |
 | `POST /api/auth/signup`,`login`,`logout`; `GET/PUT /api/profile` | cookie | Humans only (M1). Human signup **requires** a non-empty, non-whitespace `delivery_address` (text ≤ 300 characters); authenticated `PUT /api/profile` supports changing it to another valid address and cannot clear it. Signup also **requires** a supported `city`; the profile can change it, never clear it (A87). Both accept `city`, `diet`, `allergens`, `budget_inr`, optional `home_lat`/`home_lng`. Raising L1 budget is cookie-only |
 | `GET/POST /api/auth/tokens`, `DELETE /api/auth/tokens/:id` | cookie | A person's own MCP tokens (A88): shown once, stored as a hash, revocable. Origin check; CSRF header on POST and DELETE |
+| `GET /api/restaurants`, `GET /api/restaurants/:id/menu` | bearer | Read-only (T19). Same arguments, rules and answers as `search_restaurants` and `get_menu`, behind the same load gate |
 | `GET /api/cart`, `GET /api/orders/:id` | bearer | Read-only. `GET /api/orders/:id` returns computed status + history |
 | `GET /api/orders/:id/events` (SSE) | bearer | **Good-to-have.** DB-polled, `Last-Event-ID` replay |
 | `POST /api/chat` | cookie + CSRF header | Genie |
@@ -91,10 +92,10 @@ Cart and order mutations have **no REST endpoints**. The web UI mutates only thr
 **If the brief gives tool signatures, those override the shapes below.** Where the brief's names differ, accept the brief's name as canonical and ours as an alias. Argument aliases are allowed (e.g. `qty` → `quantity`). Unknown keys are **rejected with `VALIDATION` listing accepted keys** (never silently ignored); the budget/approval keys are never aliased.
 
 ```
-search_restaurants({ query?, cuisine?, veg_only?, min_rating?, max_dish_price_inr?, spice_min?: 0..5,
+search_restaurants({ query?, cuisine?, veg_only?, min_rating?, max_dish_price_inr?, spice_min?: 0..5, spice_max?: 0..5,
                      dish_query?, max_eta_minutes?, open_only?=true, limit?<=20=10, include_ineligible?=false })
 get_menu({ restaurant_id: ^R\d{3}$, include_ineligible?=false })
-add_to_cart({ dish_id: ^D\d{4}$, quantity?: 1..20 = 1, mode?: 'increment'|'set'|'remove' = 'increment',
+add_to_cart({ dish_id: ^D\d{4}$, restaurant_id?: ^R\d{3}$, quantity? (or qty?): 1..20 = 1, mode?: 'increment'|'set'|'remove' = 'increment',
               replace_cart?=false, order_cap_inr?: int>0, request_id?: string(8..80), beneficiary?: string<=40 })
 view_cart({})
 preview_order({ max_total_inr?: int>0 })            // alias of order_cap_inr; same single service function (see §5.3)
