@@ -17,6 +17,7 @@ import {
   liveApproval,
   loadMessages,
   ownsConversation,
+  plainLines,
   previewByConfirmation,
   previewById,
   userTextsBetween,
@@ -30,7 +31,8 @@ import type { ModelMessage } from 'ai';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
-import { hit, mintAgentToken, revokeToken } from '../auth/store.js';
+import type { Restrictions } from '../auth/restrictions.js';
+import { hit, mintAgentToken, revokeToken, tightenProfile } from '../auth/store.js';
 import type { ServerConfig } from '../config.js';
 import { loadProfile, viewCart } from '../services/cart.js';
 import {
@@ -44,6 +46,18 @@ import {
 import { APPROVE_CLICK_TEXT, resultsOf, toDisplay } from '../genie/display.js';
 import { ACK_HIGH_VALUE, ACK_OVER_BUDGET, isClearCart, readApproval } from '../genie/intent.js';
 import { hearLimit, limitStillOpen, OFFERS, overLimitText } from '../genie/limit.js';
+import {
+  appliedText,
+  beyond,
+  describe,
+  isSaveQuestion,
+  readRestrictions,
+  readSaveAnswer,
+  restrictionsIn,
+  saveQuestion,
+  whichQuestion,
+  withoutRemoved,
+} from '../genie/restrictions.js';
 import { HttpError, parse, readJson } from '../http.js';
 import { cookieAuth, originCheck, type Env } from '../middleware/auth.js';
 
@@ -232,6 +246,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
       tx: Tx,
       convId: string,
       token: string,
+      said: Said,
       onTool?: (t: TraceEntry) => void,
     ) => {
       // an approval lives for the one message that gave it (A86): whatever this message says, earlier ones are void
@@ -250,7 +265,9 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
             reply: 'Sorry, I could not change your cart just now. Please try again.',
             costInr: 0,
           };
-        await appendMessage(tx, convId, 'user', req.message ?? done.asked);
+        // a click is not the person's own words (they may hold a dish name): stored as a part, which no reader of words looks at
+        const click = [{ type: 'text', text: done.asked }];
+        await appendMessage(tx, convId, 'user', req.message ?? click);
         await appendMessage(tx, convId, 'assistant', done.reply);
         return { ...NOTHING, reply: done.reply, costInr: 0 };
       }
@@ -259,13 +276,22 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
         .filter((m) => !isCardRow(m.content))
         .map((m) => ({ role: m.role, content: m.content }) as ModelMessage);
       const asking = await limitStillOpen(tx, userId);
+      const chat = await hearRestrictions(tx, { userId, convId, said, text: req.message ?? '' });
       const messageId = await appendMessage(tx, convId, 'user', userText);
+      if (chat.reply) {
+        await appendMessage(tx, convId, 'assistant', chat.reply);
+        const saved = chat.saved ? { profile_saved: true } : {};
+        return { ...NOTHING, reply: chat.reply, costInr: 0, ...saved };
+      }
       const limit = await hearLimit(pool, userId, userText, asking);
-      const note = limit.kind === 'clear' ? limit.note : undefined;
+      const note =
+        [limit.kind === 'clear' && limit.note, chat.note].filter(Boolean).join('\n\n') || undefined;
       // unclear, or the question is still unanswered (a preview, a yes, the Approve click): ask, and do nothing else
       if (limit.kind === 'unclear') {
+        if (chat.applied) await appendMessage(tx, convId, 'assistant', chat.applied);
         await appendMessage(tx, convId, 'assistant', limit.question);
-        return { ...NOTHING, reply: limit.question, costInr: 0 };
+        const reply = [chat.applied, limit.question].filter(Boolean).join('\n\n');
+        return { ...NOTHING, reply, costInr: 0 };
       }
       // a message that states a limit is never a yes, whatever else it says
       if (limit.kind === 'none')
@@ -289,7 +315,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
             live: (id) => liveApproval(tx, convId, userId, id, messageId),
             cartChanged: async () => void (await invalidateApprovals(tx, convId)),
           },
-          system: systemPrompt({ spicyMin: config.spicyMin }),
+          system: systemPrompt({ spicyMin: config.spicyMin, restrictions: chat.described }),
           history,
           userText,
           turnKey,
@@ -301,13 +327,15 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
       }
       if (!turn) {
         const sorry = 'Sorry, I could not complete that just now. Please try again.';
-        const reply = note ? `${note}\n\n${sorry}` : sorry;
+        const reply = [note, chat.applied, sorry].filter(Boolean).join('\n\n');
         await appendMessage(tx, convId, 'assistant', reply);
         return { ...NOTHING, failed, reply };
       }
       const reply = await finalReply(pool, userId, turn, note);
       for (const m of reply === turn.text ? turn.messages : withReply(turn.messages, reply))
         await appendMessage(tx, convId, m.role as 'assistant' | 'tool', m.content);
+      // its own row, a plain string: the model cannot write one, so the next yes is known to answer the server
+      if (chat.question) await appendMessage(tx, convId, 'assistant', chat.question);
 
       let card: Record<string, unknown> | null = null;
       const shown = turn.previews.at(-1);
@@ -357,9 +385,13 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
       }
       return {
         failed,
-        reply:
+        reply: [
           reply ||
-          (order ? 'Your order is placed.' : card ? 'Here is your order preview.' : 'Done.'),
+            (order ? 'Your order is placed.' : card ? 'Here is your order preview.' : 'Done.'),
+          chat.question,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
         // the browser gets what happened, never the arguments (place_order's include the raw confirmation id)
         trace: turn.trace.map((t) => ({ ...t, args: undefined })),
         card,
@@ -372,11 +404,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
     };
 
     const run = async (onTool?: (t: TraceEntry) => void) => {
-      const agentToken = await mintAgentToken(
-        pool,
-        userId,
-        Math.ceil(config.genieTurnTimeoutMs / 1000) + 60,
-      );
+      let agentToken: { token: string; id: string } | undefined;
       try {
         const out = await withConversationTurn(
           pool,
@@ -387,7 +415,28 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
             const saved = messageKey && (await savedReply(tx, userId, messageKey, bodySha256));
             if (saved) return { status: 200 as const, json: saved, costInr: 0 };
             const convId = req.conversation_id ?? (await createConversation(tx, userId));
-            const { failed, costInr, ...rest } = await answer(tx, convId, agentToken.token, onTool);
+            // read under the conversation's lock: everything the person ever stated here goes into the token of this turn
+            const lines = await plainLines(tx, convId);
+            const before = lines.filter((l) => l.role === 'user').map((l) => l.text);
+            const said: Said = {
+              before: restrictionsIn(before),
+              now: restrictionsIn([...before, req.message ?? '']),
+              lines: lines.filter((l) => l.role === 'assistant').map((l) => l.text),
+              last: lines.at(-1)?.role === 'assistant' ? lines.at(-1)!.text : '',
+            };
+            agentToken = await mintAgentToken(
+              pool,
+              userId,
+              Math.ceil(config.genieTurnTimeoutMs / 1000) + 60,
+              said.now,
+            );
+            const { failed, costInr, ...rest } = await answer(
+              tx,
+              convId,
+              agentToken.token,
+              said,
+              onTool,
+            );
             const json = { conversation_id: convId, ...rest };
             // saved with the turn or not at all. A failed turn is not finished: it may be sent again
             if (messageKey && !failed)
@@ -404,7 +453,7 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
         await addDailySpendPaise(pool, (out.costInr ?? config.genieUnpricedTurnInr) * 100);
         return out;
       } finally {
-        await revokeToken(pool, agentToken.id).catch(() => undefined); // the agent token lives for one turn
+        if (agentToken) await revokeToken(pool, agentToken.id).catch(() => undefined); // the agent token lives for one turn
       }
     };
 
@@ -481,6 +530,88 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
     });
   });
   return app;
+}
+
+/** What the person stated in this conversation, before this message and with it. */
+interface Said {
+  before: Restrictions;
+  now: Restrictions;
+  /** the server's own lines, and the very last line if it is one */
+  lines: string[];
+  last: string;
+}
+/**
+ * The allergies and diet of this conversation, beyond the profile (T5). The token already enforces them; here the server says so,
+ * asks before it saves them, and reads the answer. Only a clear yes to that question saves. A bare yes right after the question is
+ * never an approval of an order, and the words that approve an order never save. `reply`: the whole answer; the model is not asked.
+ */
+async function hearRestrictions(
+  tx: Tx,
+  a: { userId: string; convId: string; said: Said; text: string },
+): Promise<{
+  reply?: string;
+  /** the profile changed */
+  saved?: boolean;
+  /** goes before the model's words */
+  note?: string;
+  /** this message added something: said even if there is no room for the question */
+  applied?: string;
+  question?: string;
+  described: string;
+}> {
+  const { before, now, lines, last } = a.said;
+  const { profile } = await loadProfile(tx, a.userId);
+  const extra = beyond(profile, now);
+  const question = extra ? saveQuestion(extra) : undefined;
+
+  if (withoutRemoved(a.text, before)) {
+    const rest = extra ? `Still in this chat: ${describe(extra)}.` : 'Nothing else is left here.';
+    return {
+      reply: `Removed from this chat. ${rest} What is on your profile still applies; you can change that in your profile.`,
+      described: '',
+    };
+  }
+
+  const said = readSaveAnswer(a.text);
+  const asked = !!question && lines.includes(question);
+  const justAsked = isSaveQuestion(last);
+  if (justAsked && said === 'yes') {
+    const card = await latestCard(tx, a.convId);
+    const p =
+      card?.kind === 'preview' ? await previewById(tx, a.userId, String(card.preview_id)) : null;
+    if (p?.live || last === whichQuestion) return { reply: whichQuestion, described: '' };
+  }
+  if (said === 'save' ? lines.some(isSaveQuestion) : justAsked && said === 'yes') {
+    if (!extra || !question) return { reply: 'That is already on your profile.', described: '' };
+    if (!asked) return { reply: question, described: '' }; // the profile changed since: name what is left to save
+    await tightenProfile(tx, a.userId, extra);
+    return {
+      reply: `Saved to your profile: ${describe(extra)}. It now covers new chats and your other apps too.`,
+      saved: true,
+      described: '',
+    };
+  }
+  if (extra && (justAsked ? said === 'no' || said === 'dont' : asked && said === 'dont'))
+    return {
+      reply: `Not saved. It still applies in this chat, and only here: ${describe(extra)}.`,
+      described: '',
+    };
+
+  const added = extra && JSON.stringify(beyond(profile, before)) !== JSON.stringify(extra);
+  const { denied } = readRestrictions(a.text);
+  const held = denied.filter((x) => now.allergens.includes(x) && !profile.allergens.includes(x));
+  const names = held.map((x) => x.replace(/_/g, ' ')).join(' and ');
+  const note = held.length
+    ? `I still block ${names} in this chat, because you said so earlier. If that was a mistake, say "remove the ${names} restriction".`
+    : denied.some((x) => profile.allergens.includes(x))
+      ? 'That allergy is on your profile, so it still applies. Only you can remove it, in your profile.'
+      : undefined;
+  return {
+    ...(note ? { note } : {}),
+    ...(added ? { applied: appliedText(extra) } : {}),
+    ...(question && (added || !asked) ? { question } : {}),
+    described: extra ? describe(extra) : '',
+  };
 }
 
 /**

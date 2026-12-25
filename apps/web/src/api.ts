@@ -119,6 +119,8 @@ export interface ChatReply {
   card: PreviewCard | null;
   order: OrderCard | null;
   results: Results | null;
+  /** this turn added what the person stated in the chat to their profile */
+  profile_saved?: boolean;
 }
 export interface Acting {
   conversation_id?: string;
@@ -237,7 +239,7 @@ export function formatEta(min: number): string {
 /** The server's reason codes in plain words. A code this page does not know is shown as it came rather than hidden. */
 const REASON: Record<string, string> = {
   RESTAURANT_CLOSED: 'Restaurant is closed',
-  ALLERGEN_BLOCKED: 'Contains an allergen on your profile',
+  ALLERGEN_BLOCKED: 'Contains an allergen you avoid',
   ALLERGEN_UNVERIFIABLE: 'Cannot be confirmed free of your allergens',
   DIET_CONFLICT: 'Does not match your diet',
   CITY_UNSUPPORTED: 'Does not deliver to your city',

@@ -117,7 +117,7 @@ function CartContents({
   );
 }
 
-export function Chat({ user }: { user: Profile }) {
+export function Chat({ user, onProfileSaved }: { user: Profile; onProfileSaved?: () => void }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [conv, setConv] = useState<string | undefined>();
   const [live, setLive] = useState<string | null>(null);
@@ -232,6 +232,7 @@ export function Chat({ user }: { user: Profile }) {
           (r.card ? ` Order preview ready, total ${inr(r.card.total_inr)}.` : '') +
           (r.order ? ' Order placed.' : ''),
       );
+      if (r.profile_saved) onProfileSaved?.();
       void sync(false).catch(() => undefined);
     } catch (e) {
       // the turn may have finished although its answer never arrived: then the history has the answer, and there is nothing to retry
@@ -239,6 +240,7 @@ export function Chat({ user }: { user: Profile }) {
       if (h?.turn_finished) {
         const last = h.messages.findLast((m) => m.role === 'assistant');
         setAnnounce(`Genie: ${last?.text ?? 'Done.'}`);
+        onProfileSaved?.(); // the answer was lost, and it may have been that one
       } else {
         setErr({ message: (e as Error).message, retry: () => void turn(body) });
         setAnnounce(`Something went wrong. ${(e as Error).message}`);

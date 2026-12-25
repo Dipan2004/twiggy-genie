@@ -9,6 +9,7 @@ import type { Pool } from '@twiggy/db';
 import type { MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { sha256 } from '../auth/crypto.js';
+import { restrictionsOf } from '../auth/restrictions.js';
 import { findBearer, findSession, type BearerAuth } from '../auth/store.js';
 import type { ServerConfig } from '../config.js';
 import { HttpError } from '../http.js';
@@ -62,6 +63,12 @@ export const bearerAuth =
       throw new HttpError(401, 'UNAUTHENTICATED', 'Valid bearer token required', {}, challenge);
     if (opts.scope && !auth.scopes.includes(opts.scope))
       throw new HttpError(403, 'FORBIDDEN', 'Token lacks the required scope');
+    try {
+      restrictionsOf(auth.scopes);
+    } catch {
+      // never served as if the restriction were not there, and never repeated: it can say something about a person's health
+      throw new HttpError(403, 'FORBIDDEN', 'Token carries a restriction that cannot be read');
+    }
     c.set('bearer', auth);
     c.set('userId', auth.user_id);
     await next();

@@ -7,6 +7,7 @@
 import { isDbTimeout, writeToolAudit, type Pool } from '@twiggy/db';
 import type { Logger } from 'pino';
 import type { z } from 'zod';
+import type { Restrictions } from '../auth/restrictions.js';
 import { BAD_TEXT, hasBadText } from '../http.js';
 import { argsHash, redactArgs, scrubTokens } from './audit.js';
 import {
@@ -23,6 +24,8 @@ export interface ToolContext {
   userId: string;
   tokenId: string | null;
   pool: Pool;
+  /** what the token adds to the saved profile; every tool that looks at dishes must pass it on */
+  restrictions: Restrictions;
 }
 
 interface ToolDef<I extends z.ZodType, O extends z.ZodType> {

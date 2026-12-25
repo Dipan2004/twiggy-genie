@@ -5,4 +5,4 @@ import type { ToolHandlers } from '../registry.js';
 export const previewOrderTool =
   (deps: OrderDeps): ToolHandlers['preview_order'] =>
   (input, ctx) =>
-    previewOrder(deps, ctx.userId, input);
+    previewOrder(deps, ctx.userId, input, ctx.restrictions);

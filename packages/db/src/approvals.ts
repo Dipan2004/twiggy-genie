@@ -89,6 +89,15 @@ export async function loadMessages(db: Db, conversationId: string, limit = 60): 
   const first = all.findIndex((m) => m.role === 'user' && !isCardRow(m.content));
   return first < 0 ? [] : all.slice(first);
 }
+/** Every message the person typed in this conversation, however old, and every line the server itself wrote (plain strings only). */
+export async function plainLines(db: Db, conversationId: string): Promise<{ role: 'user' | 'assistant'; text: string }[]> {
+  const { rows } = await db.query<{ role: 'user' | 'assistant'; text: string }>(
+    `SELECT role, content #>> '{}' AS text FROM messages
+     WHERE conversation_id = $1 AND role IN ('user', 'assistant') AND jsonb_typeof(content) = 'string' ORDER BY id`,
+    [conversationId],
+  );
+  return rows;
+}
 /**
  * What the user has typed since the server last asked one of `questions`, in ANY of their conversations (they share one cart), or
  * null if it was never asked. Only the server stores a plain string as an assistant row, so the model cannot forge one.

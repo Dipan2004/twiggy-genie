@@ -1032,7 +1032,7 @@ describe('atomicity (P0-32)', () => {
       run(
         'place_order',
         { confirmation_id: p.confirmation_id },
-        { userId: u.id, tokenId: null, pool: h.pool },
+        { userId: u.id, tokenId: null, pool: h.pool, restrictions: { allergens: [] } },
         {
           handlers: { place_order: placeOrderTool(deps) } as never,
           logger: { error() {} } as never,

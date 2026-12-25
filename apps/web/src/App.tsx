@@ -23,6 +23,13 @@ export function App() {
     })();
   }, []);
 
+  /** the chat saved an allergy or a diet to the profile: the form must not open with the old one and save it back */
+  const reload = () =>
+    void api<{ user: Profile }>('GET', '/api/profile').then(
+      (r) => setUser(r.user),
+      () => undefined,
+    );
+
   if (user === undefined)
     return (
       <p className="center" role="status">
@@ -80,7 +87,7 @@ export function App() {
           </button>
         </nav>
       </header>
-      <Chat user={user} />
+      <Chat user={user} onProfileSaved={reload} />
       {showOrders && (
         <Sheet title="Your orders" onClose={() => setShowOrders(false)}>
           <Orders />

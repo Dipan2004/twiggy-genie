@@ -673,13 +673,45 @@ describe('cart panel actions', () => {
     expect(await screen.findByText('Does not deliver to your city')).toBeTruthy();
   });
 
+  it('after the chat saved an allergy, the profile form opens with it instead of saving the old one back', async () => {
+    let now = user;
+    signedIn({
+      'GET /api/web/cart': () => json(cartWith()),
+      'GET /api/profile': () => json({ user: now }),
+      'POST /api/chat': () => {
+        now = { ...user, allergens: ['dairy' as never] };
+        return sse([
+          'done',
+          {
+            conversation_id: 'c1',
+            reply: 'Saved to your profile: nothing with dairy.',
+            trace: [],
+            card: null,
+            order: null,
+            results: null,
+            profile_saved: true,
+          },
+        ]);
+      },
+    });
+    render(<App />);
+    await screen.findByText('Your cart is empty');
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'save it' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByText(/^Saved to your profile/);
+    fireEvent.click(screen.getByText('Profile'));
+    await waitFor(() =>
+      expect((screen.getByLabelText(/^Allergies/) as HTMLInputElement).defaultValue).toBe('dairy'),
+    );
+  });
+
   it('the search note keeps the counts and drops the agent wording', () => {
     expect(
       hiddenNote(
         '5 dishes hidden because they are not orderable for this user (3 CITY_UNSUPPORTED, 2 ALLERGEN_BLOCKED). Pass include_ineligible=true to see them. CITY_UNSUPPORTED: x.',
       ),
     ).toBe(
-      'Some dishes are not shown. Does not deliver to your city: 3 · Contains an allergen on your profile: 2',
+      'Some dishes are not shown. Does not deliver to your city: 3 · Contains an allergen you avoid: 2',
     );
     expect(hiddenNote('No dishes were hidden.')).toBe('No dishes were hidden.');
   });

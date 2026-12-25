@@ -8,6 +8,7 @@ import type { Pool } from '@twiggy/db';
 import { Hono } from 'hono';
 import type { Logger } from 'pino';
 import type { z } from 'zod';
+import { restrictionsOf } from '../auth/restrictions.js';
 import type { ServerConfig } from '../config.js';
 import { bearerAuth, originCheck, type Env } from '../middleware/auth.js';
 import { addToCartTool } from './tools/addToCart.js';
@@ -141,7 +142,8 @@ export function mcpRoutes({ pool, config, logger, handlers }: McpDeps) {
     if (!userId) throw new Error('authInfo missing'); // fail closed: never serve an unauthenticated instance
     const tokenId =
       typeof ctx.authInfo?.extra?.tokenId === 'string' ? ctx.authInfo.extra.tokenId : null;
-    const tctx: ToolContext = { userId, tokenId, pool };
+    const restrictions = restrictionsOf(ctx.authInfo?.scopes ?? []);
+    const tctx: ToolContext = { userId, tokenId, pool, restrictions };
     const server = new McpServer({ name: 'twiggy-genie', version: '0.1.0' });
     for (const name of TOOL_NAMES) {
       const t = TOOLS[name];

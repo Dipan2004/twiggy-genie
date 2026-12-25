@@ -94,7 +94,7 @@ describe('a lock timeout inside a tool call', () => {
     const r = await run(
       'place_order',
       { confirmation_id: u.token },
-      { userId: u.id, tokenId: null, pool: h.pool },
+      { userId: u.id, tokenId: null, pool: h.pool, restrictions: { allergens: [] } },
       { handlers: { place_order: placeOrderTool(depsTight) } as never, logger },
     );
     const took = Date.now() - t0;
@@ -127,7 +127,7 @@ describe('a lock timeout inside a tool call', () => {
     const ok = await run(
       'place_order',
       { confirmation_id: u.token },
-      { userId: u.id, tokenId: null, pool: h.pool },
+      { userId: u.id, tokenId: null, pool: h.pool, restrictions: { allergens: [] } },
       { handlers: { place_order: placeOrderTool(depsTight) } as never, logger },
     );
     expect(ok.isError).toBeUndefined();
@@ -148,7 +148,7 @@ describe('a lock timeout inside a tool call', () => {
     const r = await run(
       'add_to_cart',
       { dish_id: u.dish, quantity: 2 },
-      { userId: u.id, tokenId: null, pool: tight },
+      { userId: u.id, tokenId: null, pool: tight, restrictions: { allergens: [] } },
       { handlers: { add_to_cart: addToCartTool() } as never, logger },
     );
     expect(asErr(r)).toMatchObject({
@@ -167,7 +167,7 @@ describe('a lock timeout inside a tool call', () => {
     const ok = await run(
       'add_to_cart',
       { dish_id: u.dish, quantity: 2 },
-      { userId: u.id, tokenId: null, pool: tight },
+      { userId: u.id, tokenId: null, pool: tight, restrictions: { allergens: [] } },
       { handlers: { add_to_cart: addToCartTool() } as never, logger },
     );
     expect(ok.isError).toBeUndefined();
@@ -190,7 +190,7 @@ describe('connection pool exhaustion', () => {
       const r = await run(
         'add_to_cart',
         { dish_id: u.dish },
-        { userId: u.id, tokenId: null, pool: one },
+        { userId: u.id, tokenId: null, pool: one, restrictions: { allergens: [] } },
         { handlers: { add_to_cart: addToCartTool() } as never, logger },
       );
       expect(asErr(r)).toMatchObject({
@@ -204,7 +204,7 @@ describe('connection pool exhaustion', () => {
       const ok = await run(
         'add_to_cart',
         { dish_id: u.dish },
-        { userId: u.id, tokenId: null, pool: one },
+        { userId: u.id, tokenId: null, pool: one, restrictions: { allergens: [] } },
         { handlers: { add_to_cart: addToCartTool() } as never, logger },
       );
       expect(ok.isError).toBeUndefined();

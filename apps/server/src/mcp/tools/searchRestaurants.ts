@@ -5,4 +5,4 @@ import type { ToolHandlers } from '../registry.js';
 export const searchRestaurantsTool =
   (deps: CatalogDeps): ToolHandlers['search_restaurants'] =>
   (input, ctx) =>
-    searchRestaurants(deps, ctx.userId, input);
+    searchRestaurants(deps, ctx.userId, input, ctx.restrictions);
