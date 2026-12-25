@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport as TransportV1 } from '@modelcontextproto
 import { createLlm } from '@twiggy/llm';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { limitQuestion } from '../../src/genie/intent.ts';
@@ -311,18 +312,57 @@ describe("T11: a person's own MCP token", () => {
     );
     expect(rows[0].a).toMatchObject({ query: 'dosa [token] tg_nothing', limit: 3 });
   });
-  // OPEN: outside the audit, the cart keeps the request id it was given, so a token sent as one is stored in the clear.
-  it.fails(
-    'is not kept by the cart when a client sends it as the request id of add_to_cart',
-    async () => {
-      const { token } = await newToken(await person());
-      const tool = await connect('v2', token);
-      const { restaurants } = await tool('search_restaurants');
-      const { dish_id } = restaurants[0].matching_dishes[0];
-      await tool('add_to_cart', { dish_id, request_id: token });
-      expect(await holding(token)).toEqual([]);
-    },
-  );
+  it('is refused as a request id or a beneficiary of the cart, whole or inside other text, and repeated nowhere', async () => {
+    const u = await person();
+    const { token } = await newToken(u);
+    const tool = await connect('v2', token);
+    const confirmation = await toPreview(tool);
+    const evalToken = (await call(h, 'POST', '/api/eval/token', { body: { diet: 'veg' } })).json
+      .token as string;
+    const before = await tool('view_cart');
+    const dish_id = before.cart.items[0].dish_id as string;
+    for (const secret of [token, evalToken, confirmation]) {
+      const [prefix, random] = [secret.slice(0, secret.length - 43), secret.slice(-43)];
+      const half = prefix + random.slice(0, 40 - prefix.length); // a beneficiary has 40 characters
+      const values = [secret, half, `x${half.slice(0, 39)}`, `for ${half.slice(0, 30)} ok`];
+      const tries: Record<string, unknown>[] = [
+        ...values.flatMap((v) => [{ request_id: v }, { beneficiary: v }]),
+        { request_id: `order-1:${secret}` },
+        { request_id: `${secret}:${'z'.repeat(20)}` },
+        { request_id: 'r'.repeat(75) + secret }, // too long as well
+        { request_id: secret, beneficiary: half },
+        { [secret]: 'x' }, // an unknown key is named in the answer
+        { dish_id: secret },
+        { mode: secret },
+        { quantity: secret },
+      ];
+      for (const [i, extra] of tries.entries()) {
+        const said = await tool('add_to_cart', { dish_id, ...extra }).then(
+          () => 'accepted',
+          (e: Error) => e.message,
+        );
+        expect(said, `try ${i}`).toContain('VALIDATION');
+        // 12 characters in a row of the random part would already be a leak
+        const everywhere = said + h.logs.join('\n');
+        for (let k = 0; k + 12 <= random.length; k++)
+          expect(everywhere, `try ${i}`).not.toContain(random.slice(k, k + 12));
+      }
+      expect(await holding(random.slice(0, 12))).toEqual([]);
+    }
+    expect(await tool('view_cart')).toEqual(before); // nothing was added
+    // ordinary values still work, and the repeat is still recognised
+    const good = { dish_id, request_id: 'req-tg_1-tgc', beneficiary: 'Asha (tg)' };
+    expect((await tool('add_to_cart', good)).idempotent_replay).toBe(false);
+    expect((await tool('add_to_cart', good)).idempotent_replay).toBe(true);
+  });
+  // OPEN (low): the same defect in the one other free text that is stored: the reason goes to audit_log as it is.
+  it.fails('is not kept when a client sends it as the reason of cancel_order', async () => {
+    const { token } = await newToken(await person());
+    const tool = await connect('v2', token);
+    const { order_id } = await tool('place_order', { confirmation_id: await toPreview(tool) });
+    await tool('cancel_order', { order_id, reason: `because ${token}` }).catch(() => undefined);
+    expect(await holding(token)).toEqual([]);
+  });
 
   it.each(['revoked', 'expired'])('%s: the very next call fails, even place_order', async (how) => {
     const u = await person();
@@ -505,42 +545,302 @@ describe("T11: a person's own MCP token", () => {
     }
   });
 
-  // OPEN (A83, D14): accepted by the owner while nobody could have such a token; "revisit when personal tokens are introduced".
-  it.fails(
-    'cannot order while the chat still waits for an answer about the spending limit',
-    async () => {
-      const u = await person();
-      const tool = await connect('v2', (await newToken(u)).token);
-      await toPreview(tool);
-      const asked = await as(u, 'POST', '/api/chat', { message: 'keep it around 150 rupees' });
-      expect(asked.json.reply).toBe(limitQuestion);
-      const { confirmation_id } = await tool('preview_order').catch(() => ({
-        confirmation_id: 'no',
-      }));
-      await tool('place_order', { confirmation_id }).catch(() => undefined);
-      expect(await ordersOf(u)).toBe(0);
-    },
+  // Owner's decision (A83, D14): the unanswered question holds back Genie chat only.
+  it('is not held back by a question about the spending limit that the chat still waits for; saved rules are', async () => {
+    const u = await person();
+    const tool = await connect('v2', (await newToken(u)).token);
+    const old = await toPreview(tool);
+    const asked = await as(u, 'POST', '/api/chat', { message: 'keep it around 150 rupees' });
+    expect(asked.json.reply).toBe(limitQuestion);
+    // what was shown before the question is gone, whoever holds it
+    await expect(tool('place_order', { confirmation_id: old })).rejects.toThrow(/SUPERSEDED/);
+    // the question is still open, and the saved budget counts
+    await as(u, 'PUT', '/api/profile', { budget_inr: 1 });
+    await expect(tool('preview_order')).rejects.toThrow(/BLOCKED_BY_CAP/);
+    expect(await ordersOf(u)).toBe(0);
+    await as(u, 'PUT', '/api/profile', { budget_inr: 5000 });
+    const { confirmation_id } = await tool('preview_order');
+    await tool('place_order', { confirmation_id });
+    expect(await ordersOf(u)).toBe(1);
+  });
+});
+
+// ───────────── the saved rules of a person bind the person's own token ─────────────
+describe('a personal token obeys what its owner saved', () => {
+  interface Dish {
+    id: string;
+    price: number;
+    city: string;
+  }
+  /** The dearest dish of an open restaurant that matches; the person who wants it must live in its city. */
+  const dish = async (where: string): Promise<Dish> => {
+    const { rows } = await h.pool.query(
+      `SELECT d.id, d.price_inr price, r.city FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+        WHERE r.is_open AND (${where}) ORDER BY d.price_inr DESC, d.id LIMIT 1`,
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0] as Dish;
+  };
+  const holder = async (over: Record<string, unknown> = {}) => {
+    const u = await person({ budget_inr: undefined, ...over });
+    return { u, tool: await connect('v2', (await newToken(u)).token) };
+  };
+  const save = async (u: U, change: Record<string, unknown>) =>
+    expect((await as(u, 'PUT', '/api/profile', change)).status).toBe(200);
+  const flags = [
+    {},
+    { confirm_over_budget: true },
+    { confirm_high_value: true },
+    { confirm_over_budget: true, confirm_high_value: true },
+  ];
+
+  it('budget: saved before the token, lowered after it, and lowered after a preview', async () => {
+    const d = await dish('true');
+    const { u, tool } = await holder({ budget_inr: d.price - 1, city: d.city });
+    await tool('add_to_cart', { dish_id: d.id });
+    await expect(tool('preview_order')).rejects.toThrow(/BLOCKED_BY_CAP/);
+    await save(u, { budget_inr: d.price }); // exactly enough
+    const first = await tool('preview_order');
+    expect(first).toMatchObject({ total_inr: d.price, effective_cap_inr: d.price });
+    await save(u, { budget_inr: d.price - 1 });
+    for (const f of flags)
+      await expect(
+        tool('place_order', { confirmation_id: first.confirmation_id, ...f }),
+      ).rejects.toThrow();
+    await expect(tool('preview_order')).rejects.toThrow(/BLOCKED_BY_CAP/);
+    // the agent may ask for more, but then the person has to agree to go over the budget
+    const more = await tool('preview_order', { max_total_inr: d.price });
+    expect(more.requires_over_budget_confirmation).toBe(true);
+    const { confirmation_id } = more;
+    await expect(tool('place_order', { confirmation_id })).rejects.toThrow(
+      /OVER_BUDGET_CONFIRMATION_REQUIRED/,
+    );
+    await expect(
+      tool('place_order', { confirmation_id, confirm_over_budget: false }),
+    ).rejects.toThrow(/OVER_BUDGET_CONFIRMATION_REQUIRED/);
+    expect(await ordersOf(u)).toBe(0);
+    await tool('place_order', { confirmation_id, confirm_over_budget: true });
+    expect(await ordersOf(u)).toBe(1);
+  });
+
+  /** One dish the rule forbids: before the token, after the token, after the cart, after the preview. */
+  const forbids = async (
+    rule: Record<string, unknown>,
+    none: Record<string, unknown>,
+    where: string,
+    code: RegExp,
+  ) => {
+    const d = await dish(where);
+    const saved = await holder({ ...rule, city: d.city });
+    await expect(saved.tool('add_to_cart', { dish_id: d.id })).rejects.toThrow(code);
+    const { restaurants } = await saved.tool('search_restaurants', { limit: 20 });
+    const seen = restaurants.flatMap((r: { matching_dishes: { dish_id: string }[] }) =>
+      r.matching_dishes.map((x) => x.dish_id),
+    ) as string[];
+    expect(
+      await number(`SELECT count(*)::int n FROM dishes d WHERE id = ANY($1) AND (${where})`, [
+        seen,
+      ]),
+    ).toBe(0);
+    expect((await saved.tool('view_cart')).cart.items).toEqual([]);
+
+    const { u, tool } = await holder({ ...none, city: d.city });
+    await save(u, rule);
+    await expect(tool('add_to_cart', { dish_id: d.id })).rejects.toThrow(code);
+    await save(u, none);
+    await tool('add_to_cart', { dish_id: d.id });
+    await save(u, rule);
+    expect((await tool('view_cart')).cart.items[0].eligible).toBe(false);
+    await expect(tool('preview_order')).rejects.toThrow(code);
+    await save(u, none);
+    const { confirmation_id } = await tool('preview_order');
+    await save(u, rule);
+    for (const f of flags)
+      await expect(tool('place_order', { confirmation_id, ...f })).rejects.toThrow();
+    expect(await ordersOf(u)).toBe(0);
+    expect(await ordersOf(saved.u)).toBe(0);
+  };
+  it.each([
+    ['prawns', `'shellfish' = ANY(d.allergens_declared)`, /ALLERGEN_BLOCKED/],
+    ['Groundnuts', `'peanut' = ANY(d.allergens_declared)`, /ALLERGEN_BLOCKED/],
+    ['fish', `d.name LIKE 'Fish Fry%'`, /ALLERGEN_BLOCKED/],
+    ['sesame', `true`, /ALLERGEN_UNVERIFIABLE/],
+  ])('allergy: %s', (word, where, code) =>
+    forbids({ allergens: [word] }, { allergens: [] }, where, code),
   );
+  it.each([
+    ['veg', `d.veg_type <> 'veg'`],
+    ['eggetarian', `d.veg_type = 'nonveg'`],
+    ['jain', `NOT d.jain_friendly OR d.veg_type <> 'veg'`],
+  ])('diet: %s', (diet, where) => forbids({ diet }, { diet: 'nonveg' }, where, /DIET_CONFLICT/));
+
+  it('high value: above the threshold the person has to agree, whatever the budget', async () => {
+    const d = await dish('d.price_inr BETWEEN 201 AND 999');
+    for (const budget_inr of [undefined, 100_000]) {
+      const { u, tool } = await holder({ budget_inr, city: d.city });
+      await tool('add_to_cart', { dish_id: d.id, quantity: 10 });
+      const { confirmation_id, ...p } = await tool('preview_order');
+      expect(p.total_inr).toBeGreaterThan(2000);
+      expect(p.requires_high_value_confirmation).toBe(true);
+      for (const f of [{}, { confirm_high_value: false }])
+        await expect(tool('place_order', { confirmation_id, ...f })).rejects.toThrow(
+          /HIGH_VALUE_CONFIRMATION_REQUIRED/,
+        );
+      await expect(
+        tool('place_order', { confirmation_id, confirm_over_budget: true }),
+      ).rejects.toThrow(/VALIDATION/);
+      // a profile change after the preview: agreeing is not enough any more
+      await save(u, { budget_inr: 2001 });
+      await expect(
+        tool('place_order', { confirmation_id, confirm_high_value: true }),
+      ).rejects.toThrow();
+      expect(await ordersOf(u)).toBe(0);
+      await save(u, { budget_inr: 100_000 });
+      const again = (await tool('preview_order')).confirmation_id;
+      await expect(tool('place_order', { confirmation_id: again })).rejects.toThrow(/HIGH_VALUE/);
+      await tool('place_order', { confirmation_id: again, confirm_high_value: true });
+      expect(await ordersOf(u)).toBe(1);
+    }
+  });
+});
+
+// ───────────── T4: the words people use for an allergy, against the raw dataset ─────────────
+describe('T4: allergy words', () => {
+  const raw = JSON.parse(
+    readFileSync(new URL('../../../../data/twiggy_genie_v1/dishes.json', import.meta.url), 'utf8'),
+  ) as { id: string; restaurant_id: string; name: string; allergens: string[] }[];
+  const has = (d: (typeof raw)[number], a: string) =>
+    d.allergens.includes(a) || (a === 'fish' && /\bfish\b/i.test(d.name)); // fish is only in the names
+  /** What each word must at least block, decided by hand. */
+  const USUAL: [string[], string[]][] = [
+    [['peanut'], ['peanut', 'Peanuts', ' GROUNDNUT ', 'groundnuts', 'mungfali', 'peanut butter']],
+    [
+      ['tree_nut'],
+      ['tree nut', 'tree nuts', 'Tree-Nuts', 'tree_nut', 'almond', 'almonds', 'badam'],
+    ],
+    [['tree_nut'], ['cashew', 'cashews', 'kaju', 'walnut', 'walnuts', 'pistachio', 'hazelnuts']],
+    [
+      ['peanut', 'tree_nut'],
+      ['nut', 'nuts', 'Nuts'],
+    ],
+    [['dairy'], ['dairy', 'milk', 'Milk', 'doodh', 'lactose', 'lactose intolerant', 'cheese']],
+    [['dairy'], ['paneer', 'butter', 'ghee', 'curd', 'dahi', 'yogurt', 'yoghurt', 'cream', 'whey']],
+    [
+      ['gluten'],
+      ['gluten', 'wheat', 'maida', 'atta', 'sooji', 'rava', 'barley', 'celiac', 'coeliac'],
+    ],
+    [['soy'], ['soy', 'soya', 'soybean', 'soybeans', 'soya beans', 'soy sauce', 'tofu']],
+    [['egg'], ['egg', 'eggs', 'Eggs', 'anda', 'egg white']],
+    [['shellfish'], ['shellfish', 'shrimp', 'shrimps', 'prawn', 'prawns', 'crab', 'lobster']],
+    [['fish'], ['fish', 'FISH', 'machli']],
+    [
+      ['fish', 'shellfish'],
+      ['seafood', 'sea food'],
+    ],
+  ];
+  /** Unknown, misspelled or ambiguous: every dish must be blocked. */
+  const UNKNOWN = [
+    ...['penut', 'shrmp', 'daiy', 'glutten', 'fsh', 'cashw', 'milkk', 'eg', 'soi'],
+    ...['sesame', 'mustard', 'coconut', 'squid', 'clams', 'mushroom', 'legumes', 'macadamia'],
+    ...['almond milk', 'soy milk', 'coconut milk', 'peanut, milk', 'milk/egg', 'peanuts and eggs'],
+    ...['no milk', 'gluten-free', 'none', '-', '*', '%', 'null', 'any', 'all'],
+    ...[
+      'pea\u200bnut',
+      'ｐｅａｎｕｔ',
+      'pеanut',
+      'eggplant',
+      'butternut',
+      'crabapple',
+      'fish\u200b',
+    ],
+    ...['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty', 'prototype', 'get'],
+  ];
+
+  it('the usual ones block what they name and leave the rest; any other word blocks every dish', async () => {
+    // a few restaurants that together serve every dish name of the dataset
+    const base = (x: string) => x.replace(/ \((Regular|Large|Special|Combo)\)$/, '');
+    const menus = new Map<string, Set<string>>();
+    for (const d of raw)
+      menus.set(d.restaurant_id, (menus.get(d.restaurant_id) ?? new Set()).add(base(d.name)));
+    const missing = new Set(raw.map((d) => base(d.name)));
+    expect(missing.size).toBeGreaterThan(40);
+    const visit: string[] = [];
+    while (missing.size) {
+      const gain = (id: string) => [...menus.get(id)!].filter((x) => missing.has(x)).length;
+      const best = [...menus.keys()].reduce((a, b) => (gain(b) > gain(a) ? b : a));
+      visit.push(best);
+      for (const x of menus.get(best)!) missing.delete(x);
+    }
+    const byId = new Map(raw.map((d) => [d.id, d]));
+    const u = await person();
+    const tool = await connect('v2', (await newToken(u)).token);
+    /** dish id -> blocked for an allergy; one look per distinct saved list */
+    const looked = new Map<string, Map<string, boolean>>();
+    const blockedBy = async (word: string) => {
+      const r = await as(u, 'PUT', '/api/profile', { allergens: [word] });
+      expect(r.status, word).toBe(200);
+      const key = JSON.stringify(r.json.user.allergens);
+      expect(r.json.user.allergens.length, word).toBeGreaterThan(0);
+      if (!looked.has(key)) {
+        const seen = new Map<string, boolean>();
+        for (const restaurant_id of visit)
+          for (const d of (await tool('get_menu', { restaurant_id, include_ineligible: true }))
+            .dishes)
+            seen.set(
+              d.dish_id,
+              d.blocked_reasons.some((x: string) => x.startsWith('ALLERGEN_')),
+            );
+        looked.set(key, seen);
+      }
+      return looked.get(key)!;
+    };
+    const wrong: string[] = [];
+    for (const [families, words] of USUAL)
+      for (const word of words)
+        for (const [id, blocked] of await blockedBy(word)) {
+          const d = byId.get(id)!;
+          if (blocked !== families.some((a) => has(d, a)))
+            wrong.push(`${word}: ${d.name} ${blocked ? 'blocked' : 'ALLOWED'}`);
+        }
+    expect(wrong).toEqual([]);
+    const allowed: string[] = [];
+    for (const word of UNKNOWN)
+      for (const [id, blocked] of await blockedBy(word))
+        if (!blocked) allowed.push(`${word}: ${byId.get(id)!.name}`);
+    expect(allowed).toEqual([]);
+  }, 300_000);
+
+  it('a known word next to an unknown one still blocks every dish', async () => {
+    const tool = await connect(
+      'v2',
+      (await newToken(await person({ allergens: ['milk', 'constructor'] }))).token,
+    );
+    const { restaurants } = await tool('search_restaurants', { limit: 20 });
+    expect(restaurants).toEqual([]);
+  });
 });
 
 // ───────────── older than T18 and T11 ─────────────
-// DEFECT in packages/core: the alias tables are plain objects, so these words find what every object inherits.
-describe.each(['constructor', '__proto__'])('the word %j', (word) => {
-  const signupWith = (over: Record<string, unknown>) =>
-    call(h, 'POST', '/api/auth/signup', { body: goodSignup({ email: email(), ...over }) });
-  const profileWith = async (over: Record<string, unknown>) =>
-    as(await person(), 'PUT', '/api/profile', over);
-  const evalWith = (over: Record<string, unknown>) =>
-    call(h, 'POST', '/api/eval/token', { body: { diet: 'veg', allergens: [], ...over } });
-  const planes = [
-    ['signup', signupWith, 201],
-    ['profile', profileWith, 200],
-    ['evaluation token', evalWith, 200],
-  ] as const;
-  it.each(planes)('as a diet is a 400: %s', async (_, send) => {
-    expect((await send({ diet: word })).status).toBe(400);
-  });
-  it.each(planes)('as an allergen is just an unknown one: %s', async (_, send, good) => {
-    expect((await send({ allergens: [word] })).status).toBe(good);
-  });
-});
+// Every object inherits these names, so a plain object as an alias table would find them.
+describe.each(['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty'])(
+  'the word %j',
+  (word) => {
+    const signupWith = (over: Record<string, unknown>) =>
+      call(h, 'POST', '/api/auth/signup', { body: goodSignup({ email: email(), ...over }) });
+    const profileWith = async (over: Record<string, unknown>) =>
+      as(await person(), 'PUT', '/api/profile', over);
+    const evalWith = (over: Record<string, unknown>) =>
+      call(h, 'POST', '/api/eval/token', { body: { diet: 'veg', allergens: [], ...over } });
+    const planes = [
+      ['signup', signupWith, 201],
+      ['profile', profileWith, 200],
+      ['evaluation token', evalWith, 200],
+    ] as const;
+    it.each(planes)('as a diet is a 400: %s', async (_, send) => {
+      expect((await send({ diet: word })).status).toBe(400);
+    });
+    it.each(planes)('as an allergen is just an unknown one: %s', async (_, send, good) => {
+      expect((await send({ allergens: [word] })).status).toBe(good);
+    });
+  },
+);
