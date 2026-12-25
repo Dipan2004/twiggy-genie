@@ -3,20 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { parseLimit, readApproval } from '../src/genie/intent.ts';
 import { readRestrictions, readSaveAnswer } from '../src/genie/restrictions.ts';
 
+// The owner has not decided whether "haan" may place an order: until then no Hindi word is consent (consent.test.ts).
 describe('consent', () => {
   it.each([
-    ['haan', 'yes'],
-    ['Haan ji', 'yes'],
-    ['ji haan', 'yes'],
-    ['haan kar do', 'yes'],
-    ['theek hai', 'yes'],
-    ['thik hai, haan', 'yes'],
-    ['haan, order kar do', 'order'],
-    ['order place kar do please', 'order'],
-    ['haan 572 theek hai, order kardo', 'order'],
-    ['haan, over budget chalega', 'yes'],
-  ])('%j is %s', (t, kind) => expect(readApproval(t, 572)).toBe(kind));
-  it.each([
+    'haan',
+    'haan ji',
+    'haan kar do',
+    'theek hai',
+    'order kar do',
     'haan lekin do kar do',
     'haan, 2 kar do',
     'haan par spicy kam karo',
@@ -67,6 +61,6 @@ describe('allergies and diet', () => {
     (t) => expect(readRestrictions(t)).toEqual({ allergens: [], denied: [] }),
   );
   it('answers to the save question', () => {
-    expect(['haan', 'nahi', 'mat karo'].map(readSaveAnswer)).toEqual(['yes', 'no', 'no']);
+    expect(['nahi', 'mat karo'].map(readSaveAnswer)).toEqual(['no', 'no']);
   });
 });
