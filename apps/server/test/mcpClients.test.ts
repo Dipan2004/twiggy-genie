@@ -157,6 +157,30 @@ describe.each(Object.keys(connectors))('%s client', (sdk) => {
     expect(await orders()).toBe(before);
   });
 
+  it('a used confirmation id is refused after it expires, and the message names the order', async () => {
+    const before = await orders();
+    await session(await mint(), async (s) => {
+      await s.callTool('add_to_cart', { dish_id: await dish(SAFE) });
+      const { confirmation_id } = (await s.callTool('preview_order')).structuredContent as {
+        confirmation_id: string;
+      };
+      const { order_id } = (await s.callTool('place_order', { confirmation_id }))
+        .structuredContent as { order_id: string };
+      expect(
+        (await s.callTool('place_order', { confirmation_id })).structuredContent,
+      ).toMatchObject({ order_id, idempotent_replay: true });
+      await h.pool.query(
+        `UPDATE order_previews SET created_at = now() - interval '2 minutes', expires_at = now() - interval '1 minute'
+          WHERE id = (SELECT preview_id FROM orders WHERE id = $1)`,
+        [order_id],
+      );
+      const late = refusal(await s.callTool('place_order', { confirmation_id }));
+      expect(late).toMatchObject({ code: 'PREVIEW_EXPIRED', details: { order_id } });
+      expect(late.message).toContain(order_id);
+    });
+    expect(await orders()).toBe(before + 1);
+  });
+
   it('every tool: refused arguments come back as VALIDATION with the accepted keys', async () => {
     await session(await mint(), async (s) => {
       for (const name of TOOL_NAMES)
