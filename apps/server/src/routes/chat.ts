@@ -506,12 +506,18 @@ async function approveIfHumanSaidYes(
   const p = await previewById(tx, a.userId, String(card.preview_id));
   if (!p?.live) return;
   if (a.seenPreview !== p.id) return;
+  // "over budget" or "high value" about a preview that does not ask for it is a misunderstanding, not a yes
+  const readYes = (t: string) =>
+    (ACK_OVER_BUDGET.test(t) && !p.needs_over_budget_ok) ||
+    (ACK_HIGH_VALUE.test(t) && !p.needs_high_value_ok)
+      ? null
+      : readApproval(t, p.total_inr);
   if (!a.click) {
-    const said = readApproval(a.text, p.total_inr);
+    const said = readYes(a.text);
     if (!said) return;
     if (said === 'yes') {
       const since = await userTextsBetween(tx, a.convId, card.message_id, a.messageId);
-      if (!since.every((t) => t === APPROVE_CLICK_TEXT || readApproval(t, p.total_inr))) return;
+      if (!since.every((t) => t === APPROVE_CLICK_TEXT || readYes(t))) return;
     }
   }
   const said = (kind: 'over_budget' | 'high_value', re: RegExp) =>
