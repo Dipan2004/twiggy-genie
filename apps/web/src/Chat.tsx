@@ -19,6 +19,8 @@ interface History {
   conversation_id: string | null;
   messages: Row[];
   live_preview: string | null;
+  /** only when asked about a message: its turn is finished, and its answer is in `messages` */
+  turn_finished?: boolean;
 }
 
 /** [while it runs, once it has worked, if it did not work] */
@@ -140,11 +142,13 @@ export function Chat({ user }: { user: Profile }) {
     }
   }, []);
   /** conversation id and which preview (if any) can still be approved; the server decides, the page only reflects it */
-  const sync = useCallback(async (withRows: boolean) => {
-    const h = await api<History>('GET', '/api/chat/history');
+  const sync = useCallback(async (withRows: boolean, sent = '') => {
+    const about = sent && `?client_message_id=${sent}`;
+    const h = await api<History>('GET', `/api/chat/history${about}`);
     if (h.conversation_id) setConv(h.conversation_id);
     setLive(h.live_preview);
-    if (withRows) setRows(h.messages);
+    if (withRows || h.turn_finished) setRows(h.messages);
+    return h;
   }, []);
   const start = useCallback(() => {
     setBoot('loading');
@@ -179,6 +183,16 @@ export function Chat({ user }: { user: Profile }) {
     return () => ro.disconnect();
   }, []);
 
+  const act = (body: Acting, echo: string) =>
+    turn(
+      {
+        ...body,
+        ...(conv ? { conversation_id: conv } : {}),
+        client_message_id: crypto.randomUUID(),
+      },
+      echo,
+    );
+  /** Retry sends exactly the same request again, id included: the server answers a finished one from its record. */
   async function turn(body: Acting, echo?: string) {
     setBusy(true);
     setErr(null);
@@ -187,7 +201,7 @@ export function Chat({ user }: { user: Profile }) {
     setAnnounce('Working on it');
     if (echo) setRows((r) => [...r, { role: 'user', text: echo }]);
     try {
-      const r = await chat({ ...body, ...(conv ? { conversation_id: conv } : {}) }, (t) => {
+      const r = await chat(body, (t) => {
         setActivity((a) => [...a, t]);
         setAnnounce(doing(t));
       });
@@ -218,14 +232,21 @@ export function Chat({ user }: { user: Profile }) {
           (r.card ? ` Order preview ready, total ${inr(r.card.total_inr)}.` : '') +
           (r.order ? ' Order placed.' : ''),
       );
+      void sync(false).catch(() => undefined);
     } catch (e) {
-      setErr({ message: (e as Error).message, retry: () => void turn(body) });
-      setAnnounce(`Something went wrong. ${(e as Error).message}`);
+      // the turn may have finished although its answer never arrived: then the history has the answer, and there is nothing to retry
+      const h = await sync(false, body.client_message_id).catch(() => null);
+      if (h?.turn_finished) {
+        const last = h.messages.findLast((m) => m.role === 'assistant');
+        setAnnounce(`Genie: ${last?.text ?? 'Done.'}`);
+      } else {
+        setErr({ message: (e as Error).message, retry: () => void turn(body) });
+        setAnnounce(`Something went wrong. ${(e as Error).message}`);
+      }
     } finally {
       setBusy(false);
       setActivity([]);
       void loadCart();
-      void sync(false).catch(() => undefined);
     }
   }
 
@@ -235,7 +256,7 @@ export function Chat({ user }: { user: Profile }) {
       ? lastPreview.card.preview_id
       : null;
   /** what the person typed, with the preview they were looking at: a yes cannot mean one they have not seen */
-  const say = (text: string) => turn({ message: text, preview_id: onScreen }, text);
+  const say = (text: string) => act({ message: text, preview_id: onScreen }, text);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = e.currentTarget;
@@ -251,11 +272,11 @@ export function Chat({ user }: { user: Profile }) {
     busy: busy || boot !== 'ok',
     onRefresh: () => void loadCart(),
     onRemove: (i: CartItem) =>
-      void turn(
+      void act(
         { cart: { dish_id: i.dish_id, beneficiary: i.beneficiary } },
         `Remove ${i.name} from my cart.`,
       ),
-    onClear: () => void turn({ cart: 'clear' }, 'Clear my cart.'),
+    onClear: () => void act({ cart: 'clear' }, 'Clear my cart.'),
   };
   const count = cart?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
 
@@ -325,7 +346,7 @@ export function Chat({ user }: { user: Profile }) {
                   card={r.card}
                   live={r === lastPreview && live === r.card.preview_id}
                   busy={busy}
-                  onApprove={(a) => void turn(a, 'Approve')}
+                  onApprove={(a) => void act(a, 'Approve')}
                 />
               ) : (
                 <OrderCardView key={i} card={r.card} />

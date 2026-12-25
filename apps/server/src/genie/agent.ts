@@ -12,7 +12,8 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { CallRecord, Llm } from '@twiggy/llm';
 import { isStepCount, jsonSchema, tool, type ModelMessage, type ToolSet } from 'ai';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { addToCartIn } from '../mcp/schemas.js';
 import type { CartView } from '../services/cart.js';
 
 export const systemPrompt = (o: { spicyMin: number }): string =>
@@ -72,6 +73,31 @@ export function shapeArgs(name: string, raw: unknown, requestId: string): Record
   if (name === 'add_to_cart') args.request_id = requestId;
   else delete args.request_id;
   return args;
+}
+
+/**
+ * The request ids of one turn's add_to_cart calls: a hash of the turn, the call (defaults filled in) and how many equal calls came
+ * before it. The same turn run again makes the same ids, and the cart ignores an id it knows (A46). A call that did not work
+ * gives its id back: it changed nothing, or nobody knows, and then the cart does.
+ */
+export function requestIds(turnKey: string) {
+  const used = new Set<string>();
+  return {
+    take(args: Record<string, unknown>): string {
+      const p = addToCartIn.safeParse({ ...args, request_id: undefined });
+      const call = p.success
+        ? { ...p.data, beneficiary: p.data.beneficiary?.trim() || 'self' }
+        : args;
+      for (let nth = 0; ; nth++) {
+        const text = JSON.stringify([turnKey, 'add_to_cart', call, nth]);
+        const id = `genie-${createHash('sha256').update(text).digest('hex')}`;
+        if (used.has(id)) continue;
+        used.add(id);
+        return id;
+      }
+    },
+    giveBack: (id: unknown) => void used.delete(id as string),
+  };
 }
 
 const refusal = {
@@ -175,6 +201,8 @@ export async function runAgentTurn(d: {
   system: string;
   history: ModelMessage[];
   userText: string;
+  /** who sent which message: the same key makes the same request ids. Without one they are random */
+  turnKey?: string | undefined;
   maxSteps?: number;
   /** no model request starts, or runs on, after this long */
   deadlineMs?: number;
@@ -188,6 +216,7 @@ export async function runAgentTurn(d: {
   let search: Record<string, unknown> | undefined;
   let menu: Record<string, unknown> | undefined;
   let sent = 0; // calls that went to /mcp; more than were traced = one never answered
+  const ids = requestIds(d.turnKey ?? randomUUID());
   const steps: { response: { messages: ModelMessage[] } }[] = [];
   try {
     const tools: ToolSet = {};
@@ -197,7 +226,8 @@ export async function runAgentTurn(d: {
         inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0]),
         execute: async (modelArgs: unknown) => {
           const t0 = performance.now();
-          const args = shapeArgs(t.name, modelArgs, `genie-${randomUUID()}`);
+          const args = shapeArgs(t.name, modelArgs, '');
+          if (t.name === 'add_to_cart') args.request_id = ids.take(args);
           const done = (ok: boolean, extra: Partial<TraceEntry> = {}) => {
             const e = { tool: t.name, ok, ms: Math.round(performance.now() - t0), args, ...extra };
             trace.push(e);
@@ -216,7 +246,11 @@ export async function runAgentTurn(d: {
             if (a.highValueOk) args.confirm_high_value = true;
           }
           sent++;
-          const res = await client.callTool({ name: t.name, arguments: args });
+          const res = await client.callTool({ name: t.name, arguments: args }).catch((e) => {
+            ids.giveBack(args.request_id);
+            throw e;
+          });
+          if (res.isError) ids.giveBack(args.request_id);
           const text = (res.content as { type: string; text?: string }[] | undefined)?.find(
             (c) => c.type === 'text',
           )?.text;
@@ -236,7 +270,9 @@ export async function runAgentTurn(d: {
           if (ok && t.name === 'get_menu') menu = body;
           if (ok && t.name === 'preview_order') previews.push(body);
           if (ok && t.name === 'place_order') orders.push(body);
-          return body;
+          return t.name === 'search_restaurants' || t.name === 'get_menu'
+            ? withoutEtaBasis(body)
+            : body;
         },
       });
     }
@@ -291,6 +327,10 @@ export function withReply(messages: ModelMessage[], text: string): ModelMessage[
   });
   return [...rest, { role: 'assistant', content: [{ type: 'text', text }] }];
 }
+
+/** How each ETA was worked out: long, once per dish, and no use to the model, which has `eta_minutes`. */
+const withoutEtaBasis = (body: Record<string, unknown>): Record<string, unknown> =>
+  JSON.parse(JSON.stringify(body, (k, v: unknown) => (k === 'eta_basis' ? undefined : v)));
 
 const safeJson = (s: string): unknown => {
   try {

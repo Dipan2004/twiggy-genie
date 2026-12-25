@@ -43,8 +43,8 @@ export const isApproval = (text: string, total?: number): boolean =>
   readApproval(text, total) !== null;
 
 /** An order that needs an extra confirmation is approved for it only if the human SAYS so (A59), or ticks it on the Approve click. */
-export const ACK_OVER_BUDGET = /over[\s-]?budget/i;
-export const ACK_HIGH_VALUE = /high[\s-]?value/i;
+export const ACK_OVER_BUDGET = /over[\s-]*budget/i;
+export const ACK_HIGH_VALUE = /high[\s-]*value/i;
 
 /** The whole numbers a message contains ("₹1,500" -> 1500). */
 export function numbersIn(text: string): Set<number> {
