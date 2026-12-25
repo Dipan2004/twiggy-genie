@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { isDbTimeout, type Pool } from '@twiggy/db';
 import type { Llm } from '@twiggy/llm';
 import { Hono } from 'hono';
@@ -8,7 +9,7 @@ import { allow, cleanup } from './auth/store.js';
 import type { ToolHandlers } from './mcp/registry.js';
 import type { ServerConfig } from './config.js';
 import { errorBody, HttpError } from './http.js';
-import { mcpRoutes } from './mcp/index.js';
+import { INSIDE_HEADER, mcpRoutes } from './mcp/index.js';
 import { authRoutes } from './routes/auth.js';
 import { chatRoutes } from './routes/chat.js';
 import { webRoutes } from './routes/web.js';
@@ -83,13 +84,21 @@ export function createApp({
     }
   });
 
-  const mcp = mcpRoutes({ pool, config, logger, handlers });
+  // The Genie's own calls to /mcp carry a secret that only this process knows, so they never wait behind outside clients
+  // (the number of chat turns already bounds them). It is not a login: the bearer token is checked as for everyone.
+  const inside = randomBytes(32).toString('base64url');
+  const insideFetch = ((u, i) => {
+    const headers = new Headers(i?.headers);
+    headers.set(INSIDE_HEADER, inside);
+    return (mcpFetch ?? fetch)(u, { ...i, headers });
+  }) as typeof fetch;
+  const mcp = mcpRoutes({ pool, config, logger, handlers, inside });
   app.route('/mcp', mcp.app);
 
   app.route('/api/eval/token', evalTokenRoutes(pool, config));
   app.route('/api/auth', authRoutes(pool, config, hasher));
   app.route('/api/profile', profileRoutes(pool, config));
-  app.route('/api/chat', chatRoutes({ pool, config, llm, mcpFetch }));
+  app.route('/api/chat', chatRoutes({ pool, config, llm, mcpFetch: insideFetch }));
   app.route('/api/web', webRoutes(pool, config));
   app.route('/api/cart', cartRoutes(pool));
   app.route('/api/orders', orderRoutes({ pool, simSpeedup: config.simSpeedup }));

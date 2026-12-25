@@ -258,7 +258,7 @@ describe('F1: around the fault', () => {
   });
 
   // OPEN (low): login gives its attempt back, signup does not. 20 crashes in an hour would close signup for that address.
-  it.fails('a failed signup does not use up the signups of that address', async () => {
+  it('a failed signup does not use up the signups of that address', async () => {
     const x = server();
     const used = () =>
       count('SELECT coalesce(sum(hits), 0)::int n FROM rate_limits WHERE key = $1', [

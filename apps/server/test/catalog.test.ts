@@ -65,6 +65,65 @@ const allIds = Array.from({ length: 120 }, (_, i) => `R${String(i + 1).padStart(
 const allMenus = async (uid: string, include = true) =>
   Promise.all(allIds.map((id) => menu(uid, id, include)));
 
+describe('T12: a default search reads one city', () => {
+  // An ETA bound that excludes nothing takes the way that reads every city, so the two ways must agree in everything.
+  const ANY_ETA = { max_eta_minutes: 2_000_000_000 };
+  it('and answers exactly what reading every city answers: all cities, diets, allergies and filters', async () => {
+    const cities = (await h.pool.query('SELECT DISTINCT city FROM restaurants ORDER BY 1')).rows;
+    expect(cities).toHaveLength(6);
+    const filters = [
+      {},
+      { open_only: false, limit: 20 },
+      { cuisine: 'biryani' },
+      { query: 'house', min_rating: 4 },
+      { dish_query: 'paneer', max_dish_price_inr: 300 },
+      { veg_only: true, spice_min: 3, open_only: false },
+      { dish_query: 'no such dish' },
+    ];
+    let compared = 0;
+    for (const { city } of cities)
+      for (const diet of ['any', 'veg', 'egg', 'jain'])
+        for (const allergens of [[], ['peanut'], ['fish', 'dairy'], ['constructor']]) {
+          const uid = await user({ diet, allergens, city });
+          for (const f of filters) {
+            const [one, all] = [await search(uid, f), await search(uid, { ...f, ...ANY_ETA })];
+            expect(one, `${city} ${diet} ${allergens} ${JSON.stringify(f)}`).toEqual(all);
+            compared++;
+          }
+        }
+    expect(compared).toBe(6 * 4 * 4 * filters.length);
+  }, 300_000);
+  it('the city of the profile matches without case or surrounding spaces, and an unknown one finds nothing', async () => {
+    const uid = await user({ city: 'Pune' });
+    const answer = async (city: string) => {
+      await h.pool.query('UPDATE users SET city = $2 WHERE id = $1', [uid, city]);
+      const r = await search(uid);
+      return { ids: r.restaurants.map((x) => x.restaurant_id).sort(), hidden: r.hidden_summary };
+    };
+    const pune = await answer('Pune');
+    expect(pune.ids.length).toBeGreaterThan(0);
+    expect((await answer('pUNE')).hidden).toBe(pune.hidden);
+    expect((await answer('  pUNE ')).hidden).toBe(pune.hidden);
+    const none = await answer('Atlantis');
+    expect(none.ids).toEqual([]);
+    expect(none.hidden).toContain('CITY_UNSUPPORTED');
+  });
+  it('loads no dish of another city', async () => {
+    const uid = await user({ city: 'Pune' });
+    let rows = 0;
+    const pool = {
+      query: async (sql: string, values: unknown[]) => {
+        const r = await h.pool.query(sql, values);
+        if (sql.includes('FROM dishes')) rows += r.rows.length;
+        return r;
+      },
+    } as unknown as Harness['pool'];
+    await searchRestaurants({ ...deps, pool }, uid, searchRestaurantsIn.parse({}));
+    console.log(`dish rows read by a default search: ${rows}`);
+    expect(rows).toBeLessThan(1500);
+  });
+});
+
 describe('P0-09 spec-literal ids', () => {
   it('get_menu R001 works and dish ids are unchanged (D0001 is in R001)', async () => {
     const m = await menu(await user(), 'R001');

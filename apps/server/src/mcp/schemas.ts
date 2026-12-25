@@ -10,7 +10,7 @@ import { scrubTokens } from './audit.js';
 /** A42: positive integers are capped at the database's own integer limit (2,147,483,647), never beyond it. */
 const posInt = z.number().int().positive().max(2_147_483_647);
 
-/** Free text that is stored with the cart: never one of our tokens or confirmation ids. The message must not repeat the value. */
+/** Free text that is stored (cart lines, cart requests, audit_log): never one of our tokens or confirmation ids. The message must not repeat the value. */
 const storedText = (min: number, max: number) =>
   z
     .string()
@@ -55,7 +55,7 @@ export const placeOrderIn = z.strictObject({
 export const trackOrderIn = z.strictObject({ order_id: z.uuid().optional() });
 export const cancelOrderIn = z.strictObject({
   order_id: z.uuid(),
-  reason: z.string().max(200).optional(),
+  reason: storedText(0, 200).optional(),
 });
 
 // ───────────── outputs ─────────────

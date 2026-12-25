@@ -356,7 +356,7 @@ describe("T11: a person's own MCP token", () => {
     expect((await tool('add_to_cart', good)).idempotent_replay).toBe(true);
   });
   // OPEN (low): the same defect in the one other free text that is stored: the reason goes to audit_log as it is.
-  it.fails('is not kept when a client sends it as the reason of cancel_order', async () => {
+  it('is not kept when a client sends it as the reason of cancel_order', async () => {
     const { token } = await newToken(await person());
     const tool = await connect('v2', token);
     const { order_id } = await tool('place_order', { confirmation_id: await toPreview(tool) });

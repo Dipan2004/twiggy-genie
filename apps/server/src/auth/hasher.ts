@@ -14,12 +14,24 @@ export class HashBusy extends Error {
 }
 
 export interface Gate {
-  run<T>(task: () => Promise<T>): Promise<T>;
+  /** `signal` gives up a place in the queue; a task that has started keeps its slot until it settles. */
+  run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T>;
   readonly inFlight: number;
   readonly queued: number;
 }
 
-export function createGate(maxInFlight: number, maxQueue: number): Gate {
+export interface GateOptions {
+  /** Longest wait in the queue (default: no limit). */
+  maxWaitMs?: number;
+  /** The error of a refusal: the queue is full, or the wait was too long. */
+  refusal?: (why: 'full' | 'timeout') => Error;
+}
+
+export function createGate(
+  maxInFlight: number,
+  maxQueue: number,
+  { maxWaitMs, refusal = () => new HashBusy('password hashing is saturated') }: GateOptions = {},
+): Gate {
   let running = 0;
   const waiting: (() => void)[] = [];
   const release = () => {
@@ -28,13 +40,35 @@ export function createGate(maxInFlight: number, maxQueue: number): Gate {
       next(); // hand the slot straight to the next waiter (running stays the same)
     else running--;
   };
+  const wait = (signal?: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const settle = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', gone);
+      };
+      const enter = () => (settle(), resolve());
+      const leave = (e: unknown) => {
+        settle();
+        waiting.splice(waiting.indexOf(enter), 1);
+        reject(e as Error);
+      };
+      const gone = () => leave(signal!.reason);
+      const timer =
+        maxWaitMs === undefined
+          ? undefined
+          : setTimeout(() => leave(refusal('timeout')), maxWaitMs);
+      signal?.addEventListener('abort', gone);
+      waiting.push(enter);
+    });
   return {
-    async run<T>(task: () => Promise<T>): Promise<T> {
+    async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+      signal?.throwIfAborted();
       if (running >= maxInFlight) {
-        if (waiting.length >= maxQueue) throw new HashBusy('password hashing is saturated');
-        await new Promise<void>((resolve) => waiting.push(resolve));
+        if (waiting.length >= maxQueue) throw refusal('full');
+        await wait(signal);
       } else running++;
       try {
+        signal?.throwIfAborted(); // it may have gone between getting the slot and this line
         return await task();
       } finally {
         release();
