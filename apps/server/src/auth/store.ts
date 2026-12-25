@@ -268,6 +268,68 @@ export async function revokeToken(db: Db, id: string): Promise<void> {
   ]);
 }
 
+// ───────────── a person's own MCP tokens (T11) ─────────────
+export interface McpToken {
+  id: string;
+  label: string | null;
+  created_at: Date;
+  expires_at: Date;
+}
+const ACTIVE_MCP = `user_id = $1 AND kind = 'mcp' AND revoked_at IS NULL AND expires_at > now()`;
+
+/** The only time the raw token leaves the server. Null when the user already has `max` active ones. */
+export async function createMcpToken(
+  pool: Pool,
+  userId: string,
+  label: string | null,
+  ttlDays: number,
+  max: number,
+): Promise<(McpToken & { token: string }) | null> {
+  const { token, hash } = newToken('mcp');
+  return withTx(
+    async (tx) => {
+      // one creation at a time per user, so parallel requests cannot pass the cap; other writes of this user do not wait
+      await tx.query('SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [userId]);
+      const { rows: n } = await tx.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM api_tokens WHERE ${ACTIVE_MCP}`,
+        [userId],
+      );
+      if (n[0]!.n >= max) return null;
+      const { rows } = await tx.query<McpToken>(
+        `INSERT INTO api_tokens (user_id, kind, token_hash, label, expires_at)
+         VALUES ($1, 'mcp', $2, $3, now() + make_interval(days => $4))
+         RETURNING id, label, created_at, expires_at`,
+        [userId, hash, label, ttlDays],
+      );
+      await audit(tx, 'token_minted', userId, { token_id: rows[0]!.id });
+      return { ...rows[0]!, token };
+    },
+    { pool },
+  );
+}
+
+/** Active ones only, newest first. */
+export async function listMcpTokens(
+  db: Db,
+  userId: string,
+): Promise<(McpToken & { last_used_at: Date | null })[]> {
+  const { rows } = await db.query<McpToken & { last_used_at: Date | null }>(
+    `SELECT id, label, created_at, last_used_at, expires_at FROM api_tokens
+     WHERE ${ACTIVE_MCP} ORDER BY created_at DESC, id`,
+    [userId],
+  );
+  return rows;
+}
+
+/** False when this user has no such active token. The next /mcp call already sees it: `findBearer` reads the row each time. */
+export async function revokeMcpToken(db: Db, userId: string, id: string): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `UPDATE api_tokens SET revoked_at = now() WHERE id = $2 AND ${ACTIVE_MCP}`,
+    [userId, id],
+  );
+  return rowCount === 1;
+}
+
 // ───────────── eval users ─────────────
 const EVAL_LOCK = 7_000_001; // pg_advisory_xact_lock key: serialises cap check + eviction + insert for eval mints only
 
