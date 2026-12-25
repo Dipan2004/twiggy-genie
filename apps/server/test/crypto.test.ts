@@ -66,6 +66,19 @@ describe('password hashing (Argon2id, A29)', () => {
       true,
     );
   });
+  it('a derivation that fails is an error, never "does not match"', async () => {
+    const salt = randomBytes(16).toString('base64');
+    const legacy = `scrypt$32768$8$1$${salt}$${randomBytes(32).toString('base64')}`;
+    for (const stored of [DUMMY_HASH, legacy])
+      await expect(verifyPassword(undefined as never, stored)).rejects.toThrow();
+  });
+  it('a legacy scrypt hash shorter than 16 bytes is refused, even for the right password', async () => {
+    const salt = randomBytes(16);
+    const stored = (n: number) =>
+      `scrypt$1024$8$1$${salt.toString('base64')}$${scryptSync('old-password-1', salt, n, { N: 1024 }).toString('base64')}`;
+    expect(await verifyPassword('old-password-1', stored(16))).toBe(true);
+    expect(await verifyPassword('old-password-1', stored(15))).toBe(false);
+  });
   it('the constant dummy hash is well formed, at exactly the current parameters, and verifies nothing', async () => {
     expect(needsRehash(DUMMY_HASH)).toBe(false);
     expect(await verifyPassword('', DUMMY_HASH)).toBe(false);

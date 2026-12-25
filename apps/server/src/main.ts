@@ -7,10 +7,14 @@ import { createLlm, llmConfigFromEnv, type Llm } from '@twiggy/llm';
 import pino from 'pino';
 import { createApp } from './app.js';
 import { assertArgon2Available } from './auth/crypto.js';
+import { assertHasherWorks, createHasher } from './auth/hasher.js';
 import { loadServerConfig } from './config.js';
 
 await assertArgon2Available(); // fail closed: never start on a runtime that cannot hash passwords
 const logger = pino({ level: process.env.LOG_LEVEL ?? 'info' });
+const config = loadServerConfig();
+const hasher = createHasher(config.hashMaxInFlight, config.hashMaxQueue, { logger });
+await assertHasherWorks(hasher); // and never without the worker that does it
 // The Genie's model comes from LLM_CHAIN (e.g. sarvam-v2:sarvam-105b). Without it only /api/chat is unavailable.
 let llm: Llm | undefined;
 try {
@@ -22,7 +26,7 @@ try {
 const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
 const webRoot = existsSync(`${webDist}/index.html`) ? webDist : undefined;
 if (!webRoot) logger.warn('apps/web/dist is not built: serving the API only (run pnpm build)');
-const app = createApp({ pool: await getPool(), config: loadServerConfig(), logger, llm, webRoot });
+const app = createApp({ pool: await getPool(), config, logger, hasher, llm, webRoot });
 const server = serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }, (i) =>
   logger.info({ port: i.port }, 'listening'),
 );
