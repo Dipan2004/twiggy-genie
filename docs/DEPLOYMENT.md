@@ -20,7 +20,7 @@ The server refuses to start if Argon2 does not work or if a setting is invalid.
 |---|---|---|
 | `DATABASE_URL` | yes, secret | Neon **pooled** connection string (the host contains `-pooler`) |
 | `SARVAM_API_KEY` | for the web chat, secret | Without it `/api/chat` answers 503; `/mcp` and everything else work |
-| `LLM_CHAIN` | for the web chat | `sarvam-v2:sarvam-105b` (in the blueprint) |
+| `LLM_CHAIN` | for the web chat | `sarvam-v2:sarvam-105b`, entered by hand. Without it `/api/chat` answers 503 |
 | `LLM_MAX_OUTPUT_TOKENS` | no | `4096` (in the blueprint) |
 | `DB_DRIVER` | no | `pg` (in the blueprint) |
 | `TRUST_PROXY` | yes | `cloudflare` (in the blueprint; check it in step 5) |
@@ -41,7 +41,7 @@ Every other setting has a default; see [`env.example`](../env.example). Set secr
    ```
    Both commands are safe to repeat: the second run reports `skipped` and `unchanged`. A migration file that was edited after it was applied is refused.
 3. **Push `main`** to GitHub.
-4. **Render.** New > Blueprint > choose the repository. Enter `DATABASE_URL` (pooled) and `SARVAM_API_KEY` when asked. Later deploys are manual (`autoDeployTrigger: off`): Manual Deploy > Deploy latest commit.
+4. **Render.** New > Blueprint > choose the repository. Enter `DATABASE_URL` (pooled) when asked, and `SARVAM_API_KEY` and `LLM_CHAIN` only if the paid web chat should be on. Then set **Auto Sync** to **No** in the Blueprint's settings: a sync overwrites dashboard changes that conflict with `render.yaml`. To turn chat on or off later, add or delete both variables on the service and deploy; the log says `LLM_CHAIN not usable` when chat is off. Later deploys are manual (`autoDeployTrigger: off`): Manual Deploy > Deploy latest commit.
 5. **Check it.**
    ```powershell
    $u = 'https://<service>.onrender.com'
@@ -53,7 +53,7 @@ Every other setting has a default; see [`env.example`](../env.example). Set secr
    - Check `TRUST_PROXY`: sign up from two networks (home and mobile data, say). The `rate_limits` table should gain two new keys (they are hashed). One key with two hits means the header is missing and all visitors share one counter; use `hops:N` instead (A36).
    - Without `DATABASE_URL` the suite skips its database rows. With it, those rows briefly change a price and an open flag, so run them only before anyone uses the service.
 6. **Uptime monitor.** Point a free external monitor at `/healthz`, every 10 minutes or less.
-7. **Cold start (P0-52).** Leave the service without API traffic for 31 minutes, then time the first `POST /api/eval/token`. The target is under 10 s. Record the result in `docs/ARCHITECTURE.md`.
+7. **Cold start (P0-52).** Pause the uptime monitor and send the service nothing at all for 31 minutes: a `/healthz` request or an open page also keeps it awake. Then time the first `POST /api/eval/token`, once. Without a monitor, expect a fail: Render documents about a minute to wake a free service. The target is under 10 s. Record the result in `docs/ARCHITECTURE.md`.
 
 ## Limits of the free plans
 - Render stops a free service after 15 minutes without traffic, and waking it takes about a minute. That is why step 6 is needed. Render may also restart it at any time.

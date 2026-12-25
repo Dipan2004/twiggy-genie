@@ -36,7 +36,7 @@ Release is blocked until every M row says **Verified**. Only the integration lea
 - Eval token on `/mcp`: search, add, preview, place and track worked; placing again returned the same order as a replay.
 - MCP Inspector 2.13.0, command-line mode: connected, listed the 8 tools and called `view_cart`. Its browser interface was not tested.
 - Sign-up 1.8, 0.5 and 0.5 s; sign-in 0.8, 0.5 and 0.5 s, one person at a time on a warm server. Wrong password and unknown email gave the same 401.
-- **Chat answered 200 from a real model where a 503 was expected**: a model key is set on Render. Two short paid messages were sent before this was known.
+- **Chat answered 200 from a real model where a 503 was expected**: a model key is set on Render. Two short paid messages were sent before this was known. The owner then deleted both variables, but two single approved checks (21:20 and 21:24 IST) still got real answers and the page still had the build time of 20:58 IST. Open.
 - Signed-out home page: one console error, a 401 from `POST /api/auth/csrf`. Expected: the page asks whether a session exists.
 
 ## Findings

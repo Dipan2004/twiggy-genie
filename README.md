@@ -129,6 +129,6 @@ The project owner directed and reviewed the implementation decisions, the integr
 See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md` (decisions), `P0-TESTS.md` (58 tests: 39 `@submission`, 19 `@extended`), `tasks/` (roadmap), `schema.sql` = `db/migrations/0001_init.sql` (byte-identical), `evidence/` (3 scripts), `data/` (dataset, untrusted), `docs/` (architecture, assumptions, deviations, brief, reference review).
 
 ## Status
-Built and tested locally, including the production build on Linux. Not yet tested: Render, Neon, and a cold start on a real host. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
+Built and tested locally, including the production build on Linux. An interim version runs on Render and Neon and passed the submission suite there (`docs/RELEASE_GATE.md`). Not yet measured: a cold start on that host. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
 
 Not done: the live evaluation of 25 intents, live order tracking pushed to the page (it polls instead), and continuous integration.

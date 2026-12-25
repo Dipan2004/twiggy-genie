@@ -17,8 +17,8 @@ services:
         sync: false
       - key: SARVAM_API_KEY # without it only the web chat is unavailable (503)
         sync: false
-      - key: LLM_CHAIN
-        value: sarvam-v2:sarvam-105b
+      - key: LLM_CHAIN # set by hand (sarvam-v2:sarvam-105b): a value here would come back with every Blueprint sync and turn paid chat on
+        sync: false
       - key: LLM_MAX_OUTPUT_TOKENS
         value: '4096'
       - key: DB_DRIVER
