@@ -33,6 +33,7 @@ export const systemPrompt = (o: { spicyMin: number; restrictions?: string }): st
     ...(o.restrictions
       ? [`In this chat the server also enforces, beyond the profile: ${o.restrictions}.`]
       : []),
+    'If the user writes Hinglish (Hindi in Latin letters), answer in simple Hinglish, but pass dish and cuisine names to the tools in English.',
     'Keep replies short and plain.',
   ].join(' ');
 

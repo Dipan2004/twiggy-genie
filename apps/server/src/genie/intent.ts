@@ -5,10 +5,12 @@
  */
 const YES =
   '(?:order|confirm|approve) (?:it|this|that)(?: now)?|order now|' +
-  "yes|yeah|yep|yup|sure|ok|okay|(?:i )?confirm|confirmed|(?:i )?approve|approved|go ahead|do it|please do(?! it)|looks good|that(?:'s| is) fine";
+  "yes|yeah|yep|yup|sure|ok|okay|(?:i )?confirm|confirmed|(?:i )?approve|approved|go ahead|do it|please do(?! it)|looks good|that(?:'s| is) fine|" +
+  // Hinglish (T16)
+  '(?:ji )?ha{1,2}n(?: ji)?(?: kar ?do)?|kar ?do|th?(?:ee|i)k hai|sahi hai|bilkul';
 /** names the order itself, so it cannot be the answer to some other question */
 const ORDER =
-  '(?:place it|place order|(?:place|confirm|approve) (?:the|this|my) order)(?: now)?|confirm order(?: now)?';
+  '(?:place it|place order|(?:place|confirm|approve) (?:the|this|my) order)(?: now)?|confirm order(?: now)?|(?:yeh |ye )?order (?:place |confirm )?(?:kar|laga|de) ?do|order (?:place |confirm )?kar dijiye';
 /** ends on a digit: the comma after it separates */
 const TOTAL = '(?:for )?(?:(?:₹|rs\\.?|inr) ?)?\\d+(?:,\\d+)*(?: ?(?:rupees|rs|inr)\\b)?';
 /**
@@ -25,7 +27,7 @@ const HAS_ORDER = new RegExp(`\\b(?:${ORDER})\\b`);
  * unless "I accept" or "I confirm" comes first.
  */
 const ACK =
-  /\b(?:i (?:accept|confirm) (?:(?:it is|it's|this is) )?)?(?:(?:the|this|a) )?(?:over[ -]?budget|high[ -]?value)(?: order)?(?: is (?:fine|ok|okay))?\b/g;
+  /\b(?:i (?:accept|confirm) (?:(?:it is|it's|this is) )?)?(?:(?:the|this|a) )?(?:over[ -]?budget|high[ -]?value)(?: order)?(?: is (?:fine|ok|okay)| chalega| th?(?:ee|i)k hai)?\b/g;
 
 /**
  * null: not an approval. 'order': it names the order. 'yes': a bare yes, with or without "over budget is fine", which only means the
