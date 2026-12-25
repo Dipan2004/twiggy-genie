@@ -1,4 +1,4 @@
-/** POST /api/auth/signup | login | logout | csrf. Humans only; cookie plane. */
+/** POST /api/auth/signup | login | logout | csrf, and /api/auth/tokens (tokens.ts). Humans only; cookie plane. */
 import type { Pool } from '@twiggy/db';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, setCookie } from 'hono/cookie';
@@ -16,6 +16,7 @@ import {
   refund,
   revokeSession,
   rotateCsrf,
+  supportedCity,
   upgradePasswordHash,
   type Hit,
 } from '../auth/store.js';
@@ -23,6 +24,7 @@ import type { ServerConfig } from '../config.js';
 import { clientIp, HttpError, ipKey, parse, readJson } from '../http.js';
 import { cookieAuth, originCheck, SESSION_COOKIE, type Env } from '../middleware/auth.js';
 import { loginSchema, signupSchema } from '../schemas/profile.js';
+import { tokenRoutes } from './tokens.js';
 
 const WINDOW = 15 * 60;
 /** A35: failed logins per 15 min. Pair = this email from this IP; IP = any email from this IP; email = any IP. */
@@ -70,6 +72,7 @@ export function authRoutes(pool: Pool, config: ServerConfig, hasher: Hasher): Ho
         );
     if (!ok) throw tooMany(undefined, 3600);
     const input = parse(signupSchema, await readJson(c));
+    input.city = await supportedCity(pool, input.city);
     // Cheap duplicate check first so duplicate-email spam never pays for a hash (the unique index still decides races).
     if (await emailExists(pool, input.email))
       throw new HttpError(409, 'EMAIL_TAKEN', 'That email is already registered');
@@ -153,6 +156,8 @@ export function authRoutes(pool: Pool, config: ServerConfig, hasher: Hasher): Ho
   app.post('/csrf', originCheck(config), cookieAuth(pool, { csrf: false }), async (c) =>
     c.json({ csrf_token: await rotateCsrf(pool, c.get('sessionHash')) }),
   );
+
+  app.route('/tokens', tokenRoutes(pool, config));
 
   return app;
 }
