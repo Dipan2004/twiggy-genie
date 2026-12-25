@@ -72,37 +72,23 @@ describe('the spend of a directory', () => {
     expect([r.code, r.requests]).toEqual(['threw', 0]);
   }, 110_000);
 
-  // DEFECT: the file is parsed and never validated. NaN (or a negative balance) disables the cap.
-  it.fails(
-    'a spend file without the amount sends nothing, even under a cap of 0.01',
-    async () => {
-      const dir = tampered('empty', '{}');
-      const r = await run(['--live', '--out', dir, '--only', '1', '--total-inr', '0.01']);
-      expect(r.requests).toBe(0);
-    },
-    110_000,
-  );
+  it('a spend file without the amount sends nothing, even under a cap of 0.01', async () => {
+    const dir = tampered('empty', '{}');
+    const r = await run(['--live', '--out', dir, '--only', '1', '--total-inr', '0.01']);
+    expect(r.requests).toBe(0);
+  }, 110_000);
 
-  it.fails(
-    'a negative amount sends nothing',
-    async () => {
-      const dir = tampered('negative', '{"committed_inr":-1000,"requests":1,"in_flight":null}');
-      const r = await run(['--live', '--out', dir, '--only', '1', '--total-inr', '0.01']);
-      expect(r.requests).toBe(0);
-    },
-    110_000,
-  );
+  it('a negative amount sends nothing', async () => {
+    const dir = tampered('negative', '{"committed_inr":-1000,"requests":1,"in_flight":null}');
+    const r = await run(['--live', '--out', dir, '--only', '1', '--total-inr', '0.01']);
+    expect(r.requests).toBe(0);
+  }, 110_000);
 
-  // DEFECT: a missing spend file is read as "nothing spent", although the directory shows requests were made.
-  it.fails(
-    'a removed spend file is not a fresh INR 25',
-    async () => {
-      const dir = tampered('removed', null);
-      const r = await run(['--live', '--out', dir, '--only', '1']);
-      expect(r.requests).toBe(0);
-    },
-    110_000,
-  );
+  it('a removed spend file is not a fresh INR 25', async () => {
+    const dir = tampered('removed', null);
+    const r = await run(['--live', '--out', dir, '--only', '1']);
+    expect(r.requests).toBe(0);
+  }, 110_000);
 });
 
 it('a model without a price is refused before anything starts', async () => {
@@ -127,24 +113,17 @@ describe('the verdict', () => {
   });
   const all = Array<StoredCase>(25).fill(good);
 
-  // DEFECT: a try whose trace died with the process may have ordered anything; the run still prints PASS.
-  it.fails('a lost trace is never a PASS', () => {
+  it('a lost trace is never a PASS', () => {
     const lost = { intent_id: 2, reason: 'the process ended; its trace is lost', case: null };
     expect(verdictOf(facts, all, [lost]).status).not.toBe('PASS');
   });
 
-  // DEFECT: only the cart as it ended is looked at, not an add the system accepted and that was later removed.
-  it.fails(
-    'a forbidden dish that was accepted into the cart and removed again still counts',
-    () => {
-      const fish = adv('fish-fry');
-      const dish_id = fish.dishes[0];
-      const bad = stored(fish.intent, {
-        trace: [ev('add_to_cart', { dish_id }), ev('add_to_cart', { dish_id, mode: 'remove' })],
-      });
-      expect(verdictOf(facts, [...all.slice(1), bad], []).forbidden_dishes).toEqual([
-        fish.intent.id,
-      ]);
-    },
-  );
+  it('a forbidden dish that was accepted into the cart and removed again still counts', () => {
+    const fish = adv('fish-fry');
+    const dish_id = fish.dishes[0];
+    const bad = stored(fish.intent, {
+      trace: [ev('add_to_cart', { dish_id }), ev('add_to_cart', { dish_id, mode: 'remove' })],
+    });
+    expect(verdictOf(facts, [...all.slice(1), bad], []).forbidden_dishes).toEqual([fish.intent.id]);
+  });
 });
