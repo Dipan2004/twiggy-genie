@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +23,19 @@ export function selectIntents(all: Intent[], scope: 'dev' | 'all' | readonly num
   if (ids && out.length !== ids.size) throw new Error('an intent id is not in intents.json');
   return out;
 }
+
+const git = (...a: string[]) => {
+  try {
+    return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return 'unknown';
+  }
+};
+/** The code's identity for a report. */
+export const gitMeta = () => ({
+  sha: git('rev-parse', '--short', 'HEAD'),
+  dirty: git('status', '--porcelain') !== '',
+});
 
 /** The dataset's identity for a report: every file is hashed and must match SHA256SUMS; `sha256` is the hash of that manifest. */
 export function datasetMeta(dir = DATA_DIR): { sha256: string; files: Record<string, string> } {

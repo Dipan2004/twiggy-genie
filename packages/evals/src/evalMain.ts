@@ -1,17 +1,8 @@
 /** `pnpm eval`: wires the real dependencies for cli.ts. Scripted/mock by default; live execution is disabled. */
-import { execFileSync } from 'node:child_process';
 import { main } from './cli.js';
-import { datasetMeta } from './intents.js';
+import { datasetMeta, gitMeta } from './intents.js';
 import { MOCK_CHAIN, MOCK_PRICING } from './mockAgent.js';
 import { loadFacts } from './oracle.js';
-
-const git = (...a: string[]) => {
-  try {
-    return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return 'unknown';
-  }
-};
 
 const facts = loadFacts();
 const { ONTOLOGY_VERSION } = await import('@twiggy/core');
@@ -26,7 +17,7 @@ const code = await main(
     meta: () => ({
       provider_chain: [MOCK_CHAIN],
       dataset: datasetMeta(),
-      git: { sha: git('rev-parse', '--short', 'HEAD'), dirty: git('status', '--porcelain') !== '' },
+      git: gitMeta(),
       ontology_version: ONTOLOGY_VERSION,
       pricing_version: MOCK_PRICING.version,
     }),
