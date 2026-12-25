@@ -251,13 +251,75 @@ describe("T11: a person's own MCP token", () => {
     expect(await holding(hash)).toEqual(['api_tokens']);
   });
 
-  // DEFECT: the audit row hides values by the NAME of the argument only, so a token pasted into any other one is kept in the clear.
-  it.fails.each(['query', 'note'])(
+  it.each(['query', 'note'])(
     'is not kept in the audit when a client sends it as %j',
     async (key) => {
       const { token } = await newToken(await person());
       const tool = await connect('v2', token);
       await tool('search_restaurants', { [key]: token }).catch(() => undefined);
+      expect(await holding(token)).toEqual([]);
+    },
+  );
+
+  it('is in no audit row or log, wherever a client puts it: whole, at the cut, in a key, nested, as a request id', async () => {
+    const { token } = await newToken(await person());
+    const tool = await connect('v2', token);
+    const confirmation = await toPreview(tool);
+    const evalToken = (await call(h, 'POST', '/api/eval/token', { body: { diet: 'veg' } })).json
+      .token as string;
+    for (const secret of [token, confirmation, evalToken]) {
+      const tries: Record<string, unknown>[] = [
+        ...[0, 150, 170, 193, 196, 199, 200].map((n) => ({
+          query: `${'x '.repeat(100).slice(0, n)}${secret}`,
+        })),
+        ...['', 'x'.repeat(30), 'x'.repeat(55), 'token_', 'x'.repeat(59)].map((k) => ({
+          [k + secret]: 'v',
+        })),
+        { query: `Bearer ${secret},${secret}` },
+        { query: `https://x.example/?t=${secret}&u=1` },
+        { a: { b: { c: { d: secret } } } },
+        { a: { b: secret, [secret]: [secret, { x: secret }] } },
+        { list: [[secret], secret] },
+        {
+          ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, 'y'.repeat(190)])),
+          [secret]: secret,
+        },
+        ...[0, 20, 29, 40, 75].map((n) => ({ request_id: 'r'.repeat(n) + secret })),
+        { confirmation_id: secret, note: secret },
+      ];
+      for (const args of tries)
+        for (const name of ['search_restaurants', 'view_cart', 'place_order'])
+          if (!(name === 'place_order' && args.note === undefined))
+            await tool(name, args).catch(() => undefined);
+      // any 12 characters in a row of the random part would already be a leak
+      const random = secret.replace(/^(tg_[a-z]+|tgc)_/, '');
+      const rows = (await h.pool.query('SELECT a::text AS t FROM tool_audit a')).rows as {
+        t: string;
+      }[];
+      expect(rows.length).toBeGreaterThan(40);
+      const all = rows.map((x) => x.t).join('\n') + h.logs.join('\n');
+      for (let i = 0; i + 12 <= random.length; i++)
+        expect(all).not.toContain(random.slice(i, i + 12));
+    }
+  });
+  it('the audit still says what was asked for', async () => {
+    const { token } = await newToken(await person());
+    const tool = await connect('v2', token);
+    await tool('search_restaurants', { query: `dosa ${token} tg_nothing`, limit: 3 });
+    const { rows } = await h.pool.query(
+      `SELECT args_redacted a FROM tool_audit WHERE args_redacted->>'query' LIKE 'dosa%' ORDER BY id DESC LIMIT 1`,
+    );
+    expect(rows[0].a).toMatchObject({ query: 'dosa [token] tg_nothing', limit: 3 });
+  });
+  // OPEN: outside the audit, the cart keeps the request id it was given, so a token sent as one is stored in the clear.
+  it.fails(
+    'is not kept by the cart when a client sends it as the request id of add_to_cart',
+    async () => {
+      const { token } = await newToken(await person());
+      const tool = await connect('v2', token);
+      const { restaurants } = await tool('search_restaurants');
+      const { dish_id } = restaurants[0].matching_dishes[0];
+      await tool('add_to_cart', { dish_id, request_id: token });
       expect(await holding(token)).toEqual([]);
     },
   );
@@ -387,11 +449,60 @@ describe("T11: a person's own MCP token", () => {
     expect(await listed(u)).toEqual([]);
   });
 
-  // OPEN: a label of invisible characters only is accepted, so the list shows a token with no name.
-  it.fails('refuses a label that shows nothing', async () => {
+  it('refuses a label that shows nothing, or hides something', async () => {
     const u = await person();
-    for (const label of ['\u200b', '\u2060\u200b', '\u{e0041}'])
-      expect((await as(u, 'POST', TOKENS, { label })).status, JSON.stringify(label)).toBe(400);
+    const labels = {
+      ...{ zeroWidth: '\u200b', joined: '\u2060\u200b', tag: '\u{e0041}', inside: 'lap\u200btop' },
+      ...{ hangul: '\u3164', half: '\uffa0', braille: '\u2800', softHyphen: 'lap\u00adtop' },
+      ...{ bom: 'lap\ufefftop', mongolian: 'a\u180eb', grapheme: 'a\u034fb', khmer: '\u17b4' },
+      ...{ noBreak: '\u00a0', wide: '\u3000', loneAccent: '\u0301', joinerOnly: '\u200d' },
+      ...{ manyJoiners: `a${'\u200d'.repeat(20)}`, selector: 'a\ufe00', selector2: 'a\u{e0100}' },
+      ...{ hiddenTags: `a${'\u{e0061}'.repeat(5)}\u{e007f}`, privateUse: '\ue000' },
+    };
+    for (const [what, label] of Object.entries(labels))
+      expect((await as(u, 'POST', TOKENS, { label })).status, what).toBe(400);
+    expect(await listed(u)).toEqual([]);
+  });
+  it('takes ordinary names in Indian and other languages, and emoji, unchanged', async () => {
+    const names = [
+      ...[
+        'मेरा लैपटॉप',
+        'क्\u200dष',
+        'ಲ್ಯಾಪ್\u200cಟಾಪ್',
+        'ల్యాప్\u200cటాప్',
+        'എന്റെ ലാപ്\u200cടോപ്',
+        'என் மடிக்கணினி',
+      ],
+      ...[
+        'আমার ল্যাপটপ',
+        'મારું લેપટોપ',
+        'ਮੇਰਾ ਲੈਪਟਾਪ',
+        'ମୋ ଲାପଟପ୍',
+        'میرا لیپ ٹاپ',
+        'می\u200cخواهم',
+        '日本語',
+      ],
+      ...[
+        '💻',
+        '👨\u200d👩\u200d👧',
+        '👩🏽\u200d💻 work',
+        '❤\ufe0f',
+        '❤\ufe0f\u200d🔥',
+        '🇮🇳',
+        '1\ufe0f\u20e3',
+      ],
+      ...[
+        '🏳\ufe0f\u200d🌈',
+        '🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}',
+        'Dipan’s Mac (2)',
+        'e\u0301',
+      ],
+    ];
+    for (let i = 0; i < names.length; i += 5) {
+      const u = await person(); // five active tokens each
+      for (const label of names.slice(i, i + 5)) await newToken(u, label);
+      expect((await listed(u)).map((t) => t.label).sort()).toEqual(names.slice(i, i + 5).sort());
+    }
   });
 
   // OPEN (A83, D14): accepted by the owner while nobody could have such a token; "revisit when personal tokens are introduced".
