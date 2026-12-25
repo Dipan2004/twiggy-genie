@@ -117,9 +117,7 @@ describe('stated restrictions', () => {
   it.each(stated.filter((r) => !known(r)))('%s', (text, allergens, diet) =>
     check(text, allergens, diet),
   );
-  it.fails.each(stated.filter(known))('%s', (text, allergens, diet) =>
-    check(text, allergens, diet),
-  );
+  it.each(stated.filter(known))('%s', (text, allergens, diet) => check(text, allergens, diet));
 });
 describe('ordinary orders', () => {
   it.each(ordinary)('%s', (text) => check(text, ''));
@@ -128,7 +126,7 @@ describe('answers to the allergy question', () => {
   it.each(answers.filter((r) => !known(r)))('%s', (text, allergens, diet) =>
     check(asAnswer(text), allergens, diet),
   );
-  it.fails.each(answers.filter(known))('%s', (text, allergens, diet) =>
+  it.each(answers.filter(known))('%s', (text, allergens, diet) =>
     check(asAnswer(text), allergens, diet),
   );
 });

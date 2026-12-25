@@ -54,6 +54,11 @@ describe('no restriction', () => {
     'do they have peanut butter toast',
   ])('%j', (t) => expect(all(t)).toEqual([]));
 });
+it('what follows the allergy is not one more', () => {
+  for (const t of ['send it fast', 'bring extra spoons', 'pack it well', 'deliver by 8'])
+    expect(all(`2 naan, I am allergic to cashews, and ${t}`)).toEqual(['tree_nut']);
+  expect(all('papa sirf jain khate hain')).toEqual(['jain']);
+});
 describe('right after "any allergies?"', () => {
   it.each([
     ['yes peanuts', ['peanut']],
@@ -77,6 +82,8 @@ describe('right after "any allergies?"', () => {
     ['paneer tikka under 300', []],
     ['2 egg rolls', []],
     ['nahi', []],
+    ['onion and garlic', ['garlic', 'onion']],
+    ['onion rings', []],
   ])('%j: %j', (t, want) =>
     expect(readRestrictions(asAnswer(t)).allergens.sort()).toEqual([...want].sort()),
   );

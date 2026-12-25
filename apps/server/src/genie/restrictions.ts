@@ -25,7 +25,7 @@ const NOUN = words(
 );
 /** after one of these words another thought starts, so the word before it was no part of a dish's name */
 const STOP = words(
-  "wala wali wale : ( ) in at for please pls plz thanks thank so but because since as that which who when if then only just ok okay today tonight now here there it this i i'm im me my we we're he she they you your is are was be will would can can't could should do does don't find show give get want wants need needs looking look search order add make place with without no not ka ke ki under below within around between from near by on about too anymore ever again sir bro bhai hai instead really either anything something everything nothing things certain have has had love like prefer hungry let recommend suggest what how where why his her their our also however though although except than up max budget",
+  "wala wali wale : ( ) in at for please pls plz thanks thank so but because since as that which who when if then only just ok okay today tonight now here there it this i i'm im me my we we're he she they you your is are was be will would can can't could should do does don't find show give get want wants need needs looking look search order add make place with without no not ka ke ki under below within around between from near by on about too anymore ever again sir bro bhai hai instead really either anything something everything nothing things certain have has had love like prefer hungry let recommend suggest what how where why his her their our also however though although except than up max budget send bring deliver pack serve tell check keep call pick choose hurry remember",
 );
 /** before "allergy", and no food */
 const NO_FOOD = words(
@@ -173,7 +173,7 @@ const VEGETARIAN = 'veg[aei]?t[aeo]?r+[aei]+[ay]?n'; // and its misspellings
 const D = `(?:(?:non[- ]?veg(?:etarian)?|non[- ]?${VEGETARIAN}|${VEGETARIAN}|veggie|veg|vegan|plant[- ]based|eggetarian|jain|shaa?kaa?haa?ri)s?)`;
 /** not the first half of a dish's name ("I only want veg biryani") */
 const ENDS =
-  '(?= ?(?:$|[,&/:()+?])| (?:and|or|so|but|by|please|thanks|person|people|family|friends?|guy|diet|foods?|meals?|dish(?:es)?|options?|items?|restaurants?|only|too|also|as|because|since|for|in|at|with|who|i|we|he|she|they|find|show|give|get|can|want|need|now|today|tonight|always|is|are|under|below|these|this|on|from|at|until|nowadays)\\b)';
+  '(?= ?(?:$|[,&/:()+?])| (?:and|or|so|but|by|please|thanks|person|people|family|friends?|guy|diet|foods?|meals?|dish(?:es)?|options?|items?|restaurants?|only|too|also|as|because|since|for|in|at|with|who|i|we|he|she|they|find|show|give|get|can|want|need|now|today|tonight|always|is|are|under|below|these|this|on|from|at|until|nowadays|khana|khat[aei])\\b)';
 const DIET = [
   `\\b(?:i am|i'm|im|we are|we're|(?:he|she|they)(?:'s|'re| is| are)|(?:my|our) \\p{L}+(?: \\p{L}+)? (?:is|are)|(?:who|that|us|one|person|people|someone|everyone|guests?|friends?|kids?) (?:is|are)|who's|for an?)` +
     `(?: (?:a|an|also|both|all|strictly|strict|pure|purely|actually|mostly|basically|currently|now))* (${D})${ENDS}`,
@@ -356,6 +356,10 @@ export function withoutRemoved(text: string, r: Restrictions): Restrictions | nu
   return diet ? { allergens, diet } : { allergens };
 }
 
+/** an answer to the question, although "no onion" alone is a taste: no dish can be checked for them, so every dish is blocked */
+const ALSO = words(
+  'mushroom mushrooms coconut coconuts corn maize kiwi banana bananas pineapple tomato tomatoes brinjal onion onions garlic chickpea chickpeas chana besan lentil lentils legume legumes',
+);
 /** the answer is "no", or it is not an answer any more but a request */
 const NOT_ONE = /^(?:none|nothing|nope|nah|nahi|no)\b(?!,? (?:just|only|but|except))/;
 const REQUEST =
@@ -375,7 +379,7 @@ export function asAnswer(text: string): string {
     if (/\b(?:fine|ok|okay|good|safe)\b/.test(c)) continue;
     const t = tokens(c);
     for (let i = 0; i < t.length; i++) {
-      const food = foodAt(t, i);
+      const food = foodAt(t, i) ?? (ALSO.has(t[i]!) ? { text: t[i]!, n: 1 } : null);
       if (!food) continue;
       i += food.n;
       const next = t[i];
