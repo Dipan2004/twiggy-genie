@@ -268,6 +268,7 @@ describe('chat', () => {
     expect(calls.find((c) => c.key === 'POST /api/chat')?.body).toEqual({
       message: 'dosa please',
       conversation_id: 'c1',
+      preview_id: null,
     });
     expect(screen.getByText(/Searched restaurants · Prepared an order preview/)).toBeTruthy();
     // catalogue text is text, never markup
@@ -345,6 +346,23 @@ describe('chat', () => {
     });
   });
 
+  it('a typed message names the preview card on the screen: the newest one, live or not', async () => {
+    const card = (preview_id: string) => ({ role: 'card', card: { ...preview, preview_id } });
+    signedIn({
+      'GET /api/chat/history': () =>
+        json({ conversation_id: 'c1', live_preview: null, messages: [card('p1'), card('p2')] }),
+    });
+    render(<App />);
+    await screen.findByLabelText('Conversation');
+    await type(screen.getByLabelText('Message'), 'yes');
+    await waitFor(() =>
+      expect(calls.find((c) => c.key === 'POST /api/chat')?.body).toMatchObject({
+        message: 'yes',
+        preview_id: 'p2',
+      }),
+    );
+  });
+
   it('a stale preview offers no Approve button', async () => {
     signedIn({
       'GET /api/chat/history': () =>
@@ -392,8 +410,8 @@ describe('chat', () => {
     expect(document.querySelectorAll('.msg.user')).toHaveLength(1); // Retry adds no second echo
     const posts = calls.filter((c) => c.key === 'POST /api/chat');
     expect(posts.map((p) => p.body)).toEqual([
-      { message: 'hello genie' },
-      { message: 'hello genie' },
+      { message: 'hello genie', preview_id: null },
+      { message: 'hello genie', preview_id: null },
     ]);
     expect(screen.queryByRole('alert')).toBeNull();
   });
