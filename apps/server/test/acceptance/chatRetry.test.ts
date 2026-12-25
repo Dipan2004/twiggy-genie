@@ -2,7 +2,7 @@
  * Independent acceptance check: a chat message that is sent again is safe. Written from the requirement, before opening the
  * author's tests. "Safe" is counted, not read from the reply: orders, cart lines, model requests, money charged, messages used and
  * stored rows. A dead server is played by killing the database connection of the running turn, and the repeat then goes to a second
- * app on the same database, as after a restart. `it.fails` marks something open that the lead must decide.
+ * app on the same database, as after a restart.
  */
 import { serve } from '@hono/node-server';
 import { latestCard, loadMessages } from '@twiggy/db';
@@ -626,8 +626,7 @@ describe('eta_basis', () => {
       expect(await direct(u, tool, args), tool).toContain('eta_basis');
     }
   });
-  // OPEN: only search and menu were changed; the preview still gives its one eta_basis to the model.
-  it.fails('preview: gone for the model too', async () => {
+  it('preview: gone for the model too', async () => {
     const u = await person();
     seen = '';
     await toPreview(u);
