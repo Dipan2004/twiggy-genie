@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { isDbTimeout, type Pool } from '@twiggy/db';
 import type { Llm } from '@twiggy/llm';
 import { Hono, type MiddlewareHandler } from 'hono';
+import { secureHeaders } from 'hono/secure-headers';
 import type { Logger } from 'pino';
 import { serveWeb } from './web.js';
 import { createHasher, type Hasher } from './auth/hasher.js';
@@ -18,6 +19,7 @@ import { evalTokenRoutes } from './routes/evalToken.js';
 import { cartRoutes } from './routes/cart.js';
 import { orderRoutes } from './routes/orders.js';
 import { profileRoutes } from './routes/profile.js';
+import { restaurantRoutes } from './routes/restaurants.js';
 
 export interface AppDeps {
   pool: Pool;
@@ -55,6 +57,21 @@ export function createApp({
   const app = new Hono();
   let lastCleanupAttempt = 0;
 
+  // T15: the page loads nothing from anywhere else and cannot be framed; the rest are Hono's defaults (HSTS, nosniff, ...)
+  app.use(
+    '*',
+    secureHeaders({
+      xFrameOptions: 'DENY',
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        imgSrc: ["'self'", 'data:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+    }),
+  );
   app.get('/healthz', (c) => c.json({ ok: true })); // must not touch the DB
 
   const logged: MiddlewareHandler = async (c, next) => {
@@ -108,6 +125,7 @@ export function createApp({
   app.route('/api/chat', chatRoutes({ pool, config, llm, mcpFetch: insideFetch }));
   app.route('/api/web', webRoutes(pool, config));
   app.route('/api/cart', cartRoutes(pool));
+  app.route('/api/restaurants', restaurantRoutes({ pool, eta: config.eta }, mcp.gate));
   app.route('/api/orders', orderRoutes({ pool, simSpeedup: config.simSpeedup }));
 
   if (webRoot) serveWeb(app, webRoot); // last: every route above wins

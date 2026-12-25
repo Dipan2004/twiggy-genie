@@ -28,6 +28,19 @@ const app = createApp({
   webRoot: root,
 });
 
+it('T15 security headers are on the page, the assets, the API, /mcp and errors', async () => {
+  for (const path of ['/', '/assets/index-abc123.js', '/healthz', '/mcp', '/api/nothing']) {
+    const { headers } = await app.request(path);
+    expect(headers.get('content-security-policy'), path).toBe(
+      "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    );
+    expect(headers.get('x-frame-options')).toBe('DENY');
+    expect(headers.get('x-content-type-options')).toBe('nosniff');
+    expect(headers.get('strict-transport-security')).toMatch(/max-age=\d{7,}/);
+    expect(headers.get('referrer-policy')).toBe('no-referrer');
+  }
+});
+
 describe('T18 web app hosting', () => {
   it.each(['/', '/index.html', '/orders', '/some/deep/path?x=1', '/apiary'])(
     'GET %s is the page, always revalidated',
