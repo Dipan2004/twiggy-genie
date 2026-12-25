@@ -19,5 +19,6 @@ const DIET_ALIASES: Readonly<Record<string, Diet>> = {
 
 export function normalizeDiet(raw: unknown): Diet | null {
   if (typeof raw !== 'string') return null;
-  return DIET_ALIASES[raw.trim().toLowerCase()] ?? null;
+  const key = raw.trim().toLowerCase();
+  return Object.hasOwn(DIET_ALIASES, key) ? DIET_ALIASES[key]! : null; // own keys only: "constructor" is no diet
 }
