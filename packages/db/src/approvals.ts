@@ -64,7 +64,8 @@ export async function appendMessage(
 ): Promise<number> {
   const { rows } = await db.query<{ id: string }>(
     'INSERT INTO messages (conversation_id, role, content) VALUES ($1, $2, $3::jsonb) RETURNING id',
-    [conversationId, role, JSON.stringify(content)],
+    // a model can write a NUL, which jsonb refuses: drop it (the escape, not the same letters typed as text) and keep the turn
+    [conversationId, role, JSON.stringify(content).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, '$1')],
   );
   return Number(rows[0]!.id);
 }

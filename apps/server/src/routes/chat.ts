@@ -458,9 +458,10 @@ export function chatRoutes({ pool, config, llm, mcpFetch }: ChatDeps): Hono<Env>
   /** The conversation as the browser may see it (latest one if no id): text, tool names, cards. Raw confirmation ids never appear. */
   app.get('/history', originCheck(config), cookieAuth(pool, { csrf: false }), async (c) => {
     const userId = c.get('userId');
-    const q = c.req.query('conversation_id');
+    const id = (name: string) => parse(z.uuid().optional(), c.req.query(name) || undefined);
+    const q = id('conversation_id');
     // after a dropped connection the page asks whether the turn of its message finished, and gets the conversation it ran in
-    const sent = c.req.query('client_message_id');
+    const sent = id('client_message_id');
     const finished = sent ? await finishedTurn(pool, userId, sent) : null;
     const known = sent ? { turn_finished: finished !== null } : {};
     const convId = finished?.reply.conversation_id ?? q ?? (await latestConversation(pool, userId));
