@@ -75,6 +75,8 @@ export interface PreviewCard {
   delivery_address: string;
   items: { name: string; quantity: number; line_total_inr: number }[];
   needs_over_budget_ack: boolean;
+  /** only with needs_over_budget_ack; absent on cards stored earlier */
+  over_budget_by_inr?: number;
   needs_high_value_ack: boolean;
 }
 export interface OrderCard {

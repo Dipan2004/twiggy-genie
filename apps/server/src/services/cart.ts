@@ -269,6 +269,11 @@ export async function addToCart(
   restrictions = NO_RESTRICTIONS,
 ): Promise<CartOut & { untrusted: true; untrusted_fields: string[] }> {
   const beneficiary = input.beneficiary?.trim() || 'self';
+  if (input.quantity !== undefined && input.qty !== undefined && input.quantity !== input.qty)
+    throw new McpToolError('VALIDATION', 'quantity and qty are the same thing and differ here.', {
+      suggestion: 'Pass only quantity.',
+    });
+  const quantity = input.quantity ?? input.qty ?? 1;
   return withTx(
     async (tx) => {
       const p = await loadProfile(tx, userId, restrictions);
@@ -313,6 +318,15 @@ export async function addToCart(
         throw new McpToolError('NOT_FOUND', `No dish ${input.dish_id}.`, {
           suggestion: 'Use a dish_id from get_menu (format D0001).',
         });
+      if (input.restaurant_id !== undefined && input.restaurant_id !== dish.restaurant_id)
+        throw new McpToolError(
+          'VALIDATION',
+          `Dish ${dish.id} belongs to ${dish.restaurant_id}, not to ${input.restaurant_id}.`,
+          {
+            suggestion:
+              'Leave restaurant_id out, or use a dish_id from get_menu of that restaurant.',
+          },
+        );
 
       if (input.mode === 'remove') {
         // removing is always allowed (even a dish that is no longer orderable); removing an absent line is a no-op (A47)
@@ -358,7 +372,7 @@ export async function addToCart(
               [cart.id, dish.id, beneficiary],
             )
           ).rows[0]?.qty ?? 0;
-        const qty = input.mode === 'set' ? input.quantity : have + input.quantity;
+        const qty = input.mode === 'set' ? quantity : have + quantity;
         if (qty > MAX_LINE_QTY)
           throw new McpToolError(
             'VALIDATION',

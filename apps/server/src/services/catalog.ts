@@ -233,7 +233,7 @@ const UNTRUSTED_SEARCH = [
 ];
 const UNTRUSTED_MENU = ['restaurant.name', 'restaurant.description', 'dishes[].name'];
 
-/** The SQL filters of a search: $1-$4 on the restaurant, $5 the one city to read (null = all), $6-$9 on the dish. */
+/** The SQL filters of a search: $1-$4 on the restaurant, $5 the one city to read (null = all), $6-$10 on the dish. */
 const RESTAURANT_MATCHES = `($1::boolean = false OR r.is_open = true)
         AND ($2::numeric IS NULL OR r.rating >= $2)
         AND ($3::text IS NULL OR position(lower($3) in lower(r.cuisine)) > 0)
@@ -242,7 +242,8 @@ const IN_CITY = `($5::text IS NULL OR lower(btrim(r.city)) = $5)`;
 const DISH_MATCHES = `($6::boolean IS NOT TRUE OR d.veg_type = 'veg')
         AND ($7::int IS NULL OR d.price_inr <= $7)
         AND ($8::int IS NULL OR d.spice_level >= $8)
-        AND ($9::text IS NULL OR position(lower($9) in lower(d.name)) > 0)`;
+        AND ($9::text IS NULL OR position(lower($9) in lower(d.name)) > 0)
+        AND ($10::int IS NULL OR d.spice_level <= $10)`;
 
 /**
  * The matching dishes outside the caller's city, for the hidden count only. PostgreSQL groups the ones that differ in nothing
@@ -306,6 +307,7 @@ export async function searchRestaurants(
     input.max_dish_price_inr ?? null,
     input.spice_min ?? null,
     input.dish_query ?? null,
+    input.spice_max ?? null,
   ];
   const rs = await pool.query<RestaurantRow>(
     `SELECT id, name, city, cuisine, description, lat, lng, rating, is_open, price_band

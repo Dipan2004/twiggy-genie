@@ -51,7 +51,7 @@ export const INSIDE_HEADER = 'x-twiggy-inside';
 /** T12: what one request uses: its body, already read, and the tool calls it started. */
 type Env = { Variables: AuthVars & { request: Request; work: Promise<unknown>[] } };
 
-class McpBusy extends Error {
+export class McpBusy extends Error {
   constructor(readonly why: 'full' | 'timeout') {
     super('mcp is busy');
   }
@@ -293,5 +293,5 @@ export function mcpRoutes({ pool, config, logger, handlers, inside }: McpDeps) {
       });
     },
   );
-  return { app, close: () => handler.close() };
+  return { app, gate, close: () => handler.close() };
 }

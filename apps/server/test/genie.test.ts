@@ -175,6 +175,48 @@ async function toPreview(x: Harness, u: U, dish: string) {
   return { conv: a.json.conversation_id as string, card: p.json.card };
 }
 
+it('T17 "swap the paneer for something less spicy": a milder dish, the old one gone, a new preview', async () => {
+  const u = await person(h);
+  const [old] = await q(
+    h,
+    `SELECT d.id, d.spice_level, d.restaurant_id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+      WHERE r.is_open AND r.city = 'Bengaluru' AND d.price_inr BETWEEN 100 AND 400 AND d.name ILIKE '%paneer%' AND d.spice_level >= 2
+        AND EXISTS (SELECT 1 FROM dishes m WHERE m.restaurant_id = r.id AND m.spice_level < d.spice_level AND m.price_inr < 400
+                                             AND m.veg_type = 'veg')
+      ORDER BY d.id LIMIT 1`,
+  );
+  const { conv, card } = await toPreview(h, u, old.id);
+  let milder: { dish_id: string; spice_level: number } | undefined;
+  script = (c) => {
+    if (c.step === 0) return { tool: 'view_cart', args: {} };
+    if (c.step === 1) return { tool: 'get_menu', args: { restaurant_id: old.restaurant_id } };
+    if (c.step === 2) {
+      // from what the model is shown: the menu says how spicy each dish is
+      for (const [, dish_id, , level] of c.seen.matchAll(
+        /dish_id\\?":\\?"(D\d{4})((?:(?!dish_id).)*?)spice_level\\?":(\d)/g,
+      ))
+        if (dish_id !== old.id && Number(level) < old.spice_level)
+          milder ??= { dish_id: dish_id!, spice_level: Number(level) };
+      return { tool: 'add_to_cart', args: { dish_id: old.id, mode: 'remove' } };
+    }
+    if (c.step === 3) return { tool: 'add_to_cart', args: { dish_id: milder!.dish_id } };
+    if (c.step === 4) return { tool: 'preview_order', args: {} };
+    return { text: 'Swapped. Say yes to place it.' };
+  };
+  const r = await say(h, u, 'Swap the paneer for something less spicy', conv);
+  expect(r.json.trace.map((t: { ok: boolean }) => t.ok)).toEqual([true, true, true, true, true]);
+  const lines = await q(
+    h,
+    `SELECT i.dish_id, d.spice_level FROM cart_lines i JOIN carts c ON c.id = i.cart_id JOIN dishes d ON d.id = i.dish_id WHERE c.user_id = $1`,
+    [u.id],
+  );
+  expect(lines).toHaveLength(1);
+  expect(lines[0].dish_id).toBe(milder!.dish_id);
+  expect(lines[0].spice_level).toBeLessThan(old.spice_level);
+  expect(r.json.card).toMatchObject({ kind: 'preview' });
+  expect(r.json.card.preview_id).not.toBe(card.preview_id);
+});
+
 describe('P0-45 a realistic conversation: search, add, preview, yes, place, track', () => {
   it('the order is placed once, only after the human said yes to the preview that was shown', async () => {
     const u = await person(h);
@@ -610,6 +652,7 @@ describe('a limit next to a dish price, and a limit question that is still open 
       order_cap_inr: 700,
       effective_cap_inr: 700,
       needs_over_budget_ack: true,
+      over_budget_by_inr: 72,
     });
     script = placeIt;
     expect((await say(h, u, 'yes', conv)).json.trace[0]).toMatchObject({ refused: true });
@@ -620,6 +663,13 @@ describe('a limit next to a dish price, and a limit question that is still open 
     expect(await q(h, 'SELECT over_budget_ok FROM orders WHERE user_id = $1', [u.id])).toEqual([
       { over_budget_ok: true },
     ]);
+    // it covered that one order: the saved budget is unchanged, and the same dishes again are blocked by it
+    expect(await q(h, 'SELECT budget_inr FROM users WHERE id = $1', [u.id])).toEqual([
+      { budget_inr: 500 },
+    ]);
+    script = addAndPreview;
+    const again = await say(h, u, 'The same again please', conv);
+    expect(again.json.card).toBeNull();
   });
 
   it('"over budget" does not stand in for the other conditions: high value, a changed cart, a new allergy', async () => {

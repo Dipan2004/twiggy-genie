@@ -26,6 +26,7 @@ export const searchRestaurantsIn = z.strictObject({
   min_rating: z.number().min(0).max(5).optional(),
   max_dish_price_inr: posInt.optional(),
   spice_min: z.number().int().min(0).max(5).optional(),
+  spice_max: z.number().int().min(0).max(5).optional(),
   dish_query: z.string().trim().min(1).max(200).optional(),
   max_eta_minutes: posInt.optional(),
   open_only: z.boolean().default(true),
@@ -36,9 +37,16 @@ export const getMenuIn = z.strictObject({
   restaurant_id: z.string().regex(/^R\d{3}$/),
   include_ineligible: z.boolean().default(false),
 });
+const quantity = z.number().int().min(1).max(20).optional();
 export const addToCartIn = z.strictObject({
   dish_id: z.string().regex(/^D\d{4}$/),
-  quantity: z.number().int().min(1).max(20).default(1),
+  restaurant_id: z
+    .string()
+    .regex(/^R\d{3}$/)
+    .optional()
+    .describe('Optional check: refused if the dish belongs to another restaurant.'),
+  quantity: quantity.describe('Default 1.'),
+  qty: quantity.describe('The same as quantity. Pass one of the two.'),
   mode: z.enum(['increment', 'set', 'remove']).default('increment'),
   replace_cart: z.boolean().default(false),
   order_cap_inr: posInt.optional(),

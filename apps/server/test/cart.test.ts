@@ -165,6 +165,23 @@ describe('basics and modes', () => {
   });
 });
 
+describe('T10 qty and restaurant_id', () => {
+  it('qty is quantity; two different amounts, or the wrong restaurant, change nothing', async () => {
+    const u = await user();
+    const d = await dish(OPEN);
+    const home = await restaurantOf(d);
+    expect((await add(u, { dish_id: d, qty: 3 })).cart.items[0]).toMatchObject({ quantity: 3 });
+    expect((await add(u, { dish_id: d, qty: 2, quantity: 2 })).cart.items[0]).toMatchObject({
+      quantity: 5,
+    });
+    expect((await addErr(u, { dish_id: d, qty: 1, quantity: 2 })).code).toBe('VALIDATION');
+    const elsewhere = home === 'R001' ? 'R002' : 'R001';
+    expect((await addErr(u, { dish_id: d, restaurant_id: elsewhere })).code).toBe('VALIDATION');
+    const r = await add(u, { dish_id: d, restaurant_id: home, mode: 'set' });
+    expect(r.cart.items[0]).toMatchObject({ quantity: 1 }); // the default, and the refusals added nothing
+  });
+});
+
 describe('P0-35 single restaurant', () => {
   it('a dish from a second restaurant is CROSS_RESTAURANT and the cart is unchanged; replace_cart clears first', async () => {
     const u = await user();
