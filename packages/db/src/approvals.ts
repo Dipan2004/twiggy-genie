@@ -64,8 +64,15 @@ export async function appendMessage(
 ): Promise<number> {
   const { rows } = await db.query<{ id: string }>(
     'INSERT INTO messages (conversation_id, role, content) VALUES ($1, $2, $3::jsonb) RETURNING id',
-    // a model can write a NUL, which jsonb refuses: drop it (the escape, not the same letters typed as text) and keep the turn
-    [conversationId, role, JSON.stringify(content).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, '$1')],
+    [
+      conversationId,
+      role,
+      // a model can write a NUL or half an emoji, which jsonb refuses: repair it (the escape, not the same letters typed as text)
+      JSON.stringify(content).replace(
+        /(?<!\\)((?:\\\\)*)\\u(0000|d[89a-f][0-9a-f]{2})/g,
+        (_, before: string, code: string) => before + (code === '0000' ? '' : '\ufffd'),
+      ),
+    ],
   );
   return Number(rows[0]!.id);
 }
@@ -81,6 +88,15 @@ export async function loadMessages(db: Db, conversationId: string, limit = 60): 
   const all = rows.map((r) => ({ id: Number(r.id), role: r.role, content: r.content }));
   const first = all.findIndex((m) => m.role === 'user' && !isCardRow(m.content));
   return first < 0 ? [] : all.slice(first);
+}
+/** Every message the person typed in this conversation, however old, and every line the server itself wrote (plain strings only). */
+export async function plainLines(db: Db, conversationId: string): Promise<{ role: 'user' | 'assistant'; text: string }[]> {
+  const { rows } = await db.query<{ role: 'user' | 'assistant'; text: string }>(
+    `SELECT role, content #>> '{}' AS text FROM messages
+     WHERE conversation_id = $1 AND role IN ('user', 'assistant') AND jsonb_typeof(content) = 'string' ORDER BY id`,
+    [conversationId],
+  );
+  return rows;
 }
 /**
  * What the user has typed since the server last asked one of `questions`, in ANY of their conversations (they share one cart), or

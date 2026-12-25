@@ -90,25 +90,25 @@ const RANGE_BEFORE = /\bbetween\s*$/;
 const RANGE_AFTER = /^\s*(?:-|–|to)\s*(?:₹|rs\.?|inr)?\s?\d/;
 /** money words: enough on their own */
 const MONEY_CUE =
-  /(?:(?<!over[\s-]?)\bbudget|\blimit(?:ed)?|\bcap(?:ped)?)(?:'s|[\w' ₹]{0,30}\b(?:is|of|to|at|it|be))?(?: now)?[\s:=]*$|\bmax(?:imum)? (?:spend|total|price)(?: of| is)?[\s:=]*$/;
+  /(?:(?<!over[\s-]?)\bbudget|\blimit(?:ed)?|\bcap(?:ped)?|\bceiling)(?:'s|[\w' ₹]{0,30}\b(?:is|of|to|at|it|be))?(?: (?:now|just|only|strictly))?(?:[\s:=]*| [-–] )$|\bmax(?:imum)? (?:spend|total|price)(?: of| is)?[\s:=]*$/;
 /** also used for time, distance and quantity: needs a currency, or a number that can only be money */
 const CUE =
-  /\b(?:under|below|less than|within|at most|no more than|max(?:imum|\.)?(?: of| is)?|up ?to|not? (?:be )?(?:over|above|more than)|make (?:it|that)|change (?:it|that) to|(?:raise|increase|lower|reduce|bring)(?: it| that)?(?: up| down)? to)\s*$/;
+  /(?:\b(?:under|below|less than|less than or equal to|lower than|cheaper than|within|at (?:the )?most|no (?:more|higher|greater) than|max(?:imum|\.)?(?: of| is)?|up ?to|not? (?:be )?(?:over|above|more than|higher than|greater than)|make (?:it|that)|change (?:it|that) to|(?:raise|increase|lower|reduce|bring)(?: it| that)?(?: up| down)? to)|<=?|≤)\s*$/;
 /** "over", "more than": a limit only when something before it says no */
 const OVER = /\b(?:over|above|beyond|more than|exceed(?:ing)?|cross(?:ing)?)\s*$/;
 const NEGATED =
   /\b(?:no|not|nothing|never|don'?t|can'?t|cannot|won'?t|shouldn'?t|mustn'?t|without)\b[\w' ]{0,30}$/;
 const UNDONE =
-  /\b(?:not|(?:does ?n'?t|does not|do not|don'?t|need not|needn'?t) (?:have|need) to (?:be|stay))\s+(?:under|below|within|less than)\s*$/;
+  /\b(?:not|(?:does ?n'?t|does not|do not|don'?t|need not|needn'?t) (?:have|need) to (?:be|stay))\s+(?:under|below|within|less than)\s*$|\b(?:no|not|nothing|never|don'?t)\b[\w' ]{0,25}\b(?:lower|cheaper) than\s*$/;
 const AFTER_CUE =
-  /^\s*(?:max(?:imum)?|tops|at (?:the )?most|or (?:less|below|under)|budget|limit|cap|is (?:my|our|the) (?:max(?:imum)?|budget|limit|cap))\b/;
+  /^\s*(?:max(?:imum)?|tops|at (?:the )?most|(?:or|and) (?:less|below|under|lower)|budget|limit|cap|is (?:my|our|the) (?:max(?:imum)?|budget|limit|cap))\b/;
 /** the amount being replaced ("from 300 to 500", "not 300", "instead of 300") */
 const RETRACTED = /\b(?:instead of|rather than|not|from)\s*$/;
 const HAVE = /\b(?:have|got|spend|pay|only|just)\s*$/;
 const DROPS =
   /\b(?:no|remove|drop|forget|ignore|without|lift|cancel|raise|increase)\b[\w' ]{0,15}\b(?:limit|cap|budget)\b/;
 const ANSWER =
-  /^(?:(?:yes|yeah|ok|okay|sure|say)[ ,]+)?(?:₹|rs\.?|inr)?\s?(\d[\d,]*)\s?(?:\/-|rupees?|rs\.?|inr)?(?:,? (?:in )?total| altogether|,? for (?:the )?(?:whole|entire) order)?(?: please)?[.! ]*$/;
+  /^(?:(?:yes|yeah|ok|okay|sure|say)[ ,]+)?(?:₹|rs\.?|inr)?\s?(\d[\d,]*(?:\.\d+)?\s?(?:k|thousand)?)\s?(?:\/-|rupees?|rs\.?|inr)?(?:,? (?:in )?total| altogether|,? for (?:the )?(?:whole|entire) order)?(?: please)?[.! ]*$/;
 
 /** "under 300, actually 500", "300 or 400": a bare number that competes with the limit; "flat 402" does not */
 const RIVAL = /(?:\b(?:or|actually|sorry|rather|and)|\d[.,;])\s*$/;
@@ -164,7 +164,21 @@ const isDishPrice = (left: string, right: string, dishes: readonly string[]): bo
   return !!word && !TOTAL_WORD.test(word[1]!);
 };
 
-const rupees = (s: string): number | null => {
+const TIMES: Record<string, number> = {
+  k: 1000,
+  thousand: 1000,
+  hundred: 100,
+  lakh: 100_000,
+  lakhs: 100_000,
+};
+/** "1,500", "1.5k": an exact number of whole rupees, or null */
+const rupees = (s: string, suffix?: string): number | null => {
+  if (suffix) {
+    const n = /^\d{1,6}(?:\.\d{1,5})?$/.test(s)
+      ? Math.round(Number(s) * TIMES[suffix]! * 1e5) / 1e5
+      : 0;
+    return Number.isInteger(n) && n >= 1 && n <= MAX_INR ? n : null;
+  }
   s = s.replace(/\.0+$/, '');
   if (!/^(?:\d+|\d{1,3}(?:,\d{2,3})*,\d{3})$/.test(s)) return null;
   const n = Number(s.replace(/,/g, ''));
@@ -173,7 +187,7 @@ const rupees = (s: string): number | null => {
 
 /**
  * The total spending limit a message states. Closed and cautious: a stated limit that cannot be read exactly (approximate,
- * per person, "1.5k", a range, two amounts) is `unclear` and the server asks; a number with no sign of being a limit is ignored,
+ * per person, a range, two amounts) is `unclear` and the server asks; a number with no sign of being a limit is ignored,
  * and so is what a dish costs.
  * `dishes`: the lower-case dish names of the catalogue; an amount right after one of them is its price.
  * `limited`: the order already has a limit. `asked`: the server's last question was `limitQuestion`.
@@ -184,7 +198,9 @@ export function parseLimit(
 ): StatedLimit {
   const t = message.toLowerCase().replace(/[’‘]/g, "'");
   if (ctx.asked) {
-    const n = rupees(ANSWER.exec(t.trim())?.[1] ?? '');
+    const [, digits = '', suffix] =
+      /^([\d.,]+)\s?([a-z]+)?$/.exec(ANSWER.exec(t.trim())?.[1]?.trim() ?? '') ?? [];
+    const n = rupees(digits, suffix);
     if (n) return { kind: 'clear', inr: n };
   }
   const clear = new Set<number>();
@@ -208,8 +224,8 @@ export function parseLimit(
     const left = t.slice(Math.max(0, m.index - 60), m.index);
     const right = t.slice(m.index + m[0].length, m.index + m[0].length + 40);
     const currency = !!(m[1] ?? m[4]);
-    if (!currency && !m[3] && UNIT.test(right)) continue;
-    const inr = m[3] ? null : rupees(m[2]!);
+    if (!currency && UNIT.test(right)) continue;
+    const inr = rupees(m[2]!, m[3]);
     const big = !!m[3] || Number(m[2]!.replace(/,/g, '')) > MAX_QTY;
     const ends = ENDS.test(right);
     const money = currency || (big && ends);

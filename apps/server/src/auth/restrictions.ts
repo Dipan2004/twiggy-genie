@@ -1,7 +1,6 @@
 /**
  * Extra allergens and a stricter diet that one chat turn gives its agent token. They travel in api_tokens.scopes and can
- * only tighten the saved profile, never relax it.
- * NOTHING ENFORCES THEM YET: the tool services still decide from the saved profile alone, until they call `tighten`.
+ * only tighten the saved profile, never relax it. The tools hand them to their services, which decide from `tighten(profile, r)`.
  */
 import { normalizeAllergens, normalizeDiet, type Diet } from '@twiggy/core';
 
@@ -9,6 +8,9 @@ export interface Restrictions {
   allergens: string[];
   diet?: Diet;
 }
+
+/** For callers that act on the saved profile alone. A tool always passes the restrictions of its token. */
+export const NO_RESTRICTIONS: Restrictions = { allergens: [] };
 
 /** Loosest first. Each diet allows a subset of what the one before it allows; `any` and `nonveg` allow the same dishes. */
 const STRICTNESS: ReadonlyMap<Diet, number> = new Map([

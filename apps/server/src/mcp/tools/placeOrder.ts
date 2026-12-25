@@ -5,4 +5,4 @@ import type { ToolHandlers } from '../registry.js';
 export const placeOrderTool =
   (deps: OrderDeps): ToolHandlers['place_order'] =>
   (input, ctx) =>
-    placeOrder(deps, ctx.userId, input);
+    placeOrder(deps, ctx.userId, input, ctx.restrictions);

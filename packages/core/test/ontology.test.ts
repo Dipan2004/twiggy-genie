@@ -90,6 +90,42 @@ describe('normalizeAllergens', () => {
       expect(normalizeDiet(word)).toBeNull();
     },
   );
+  it.each([
+    ['soy', 'soy bean, Soy Beans, soy-bean, soybean allergy'],
+    ['shellfish', 'shell fish, shell-fish, prawn allergy'],
+    [
+      'peanut',
+      'ground nut, ground nuts, pea nuts, Peanut Allergy, peanut-allergic, groundnut allergy',
+    ],
+    [
+      'tree_nut',
+      'cashew nut, cashew nuts, almond nuts, walnut allergy, hazel nut, pistachio nuts, pecan nuts, brazil nuts, macadamia, tree nut allergy',
+    ],
+    ['dairy', 'milk allergy, dairy allergic'],
+  ])('written apart or with "allergy": %s: %s', (want, words) => {
+    for (const w of words.split(', ')) expect(normalizeAllergens([w]), w).toEqual([want]);
+  });
+  it('"nut allergy" means both kinds of nut', () => {
+    expect(normalizeAllergens(['nut allergy'])).toEqual(['peanut', 'tree_nut']);
+  });
+  it.each([
+    'gluten free',
+    'no nuts',
+    'no peanut allergy',
+    'not allergic',
+    'allergy',
+    'allergic',
+    'sesame allergy',
+    'peanut allergy maybe',
+    'allergy peanut',
+    'peanut allergy allergy',
+    'constructor allergy',
+    'nutmeg nut',
+    'fish shell',
+  ])('%j is not clear: kept as typed, blocks every dish', (w) => {
+    expect(normalizeAllergens([w])).toEqual([w.replace(/ /g, '_')]);
+    expect(checkAllergens([w], stored(rawDishes[0]!)).ok).toBe(false);
+  });
   it('close to a known word is not known: it stays as typed and blocks', () => {
     const words = [
       'peanutt',

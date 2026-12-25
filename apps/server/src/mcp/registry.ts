@@ -7,7 +7,8 @@
 import { isDbTimeout, writeToolAudit, type Pool } from '@twiggy/db';
 import type { Logger } from 'pino';
 import type { z } from 'zod';
-import { hasNul, NUL_REFUSED } from '../http.js';
+import type { Restrictions } from '../auth/restrictions.js';
+import { BAD_TEXT, hasBadText } from '../http.js';
 import { argsHash, redactArgs, scrubTokens } from './audit.js';
 import {
   busyError,
@@ -23,6 +24,8 @@ export interface ToolContext {
   userId: string;
   tokenId: string | null;
   pool: Pool;
+  /** what the token adds to the saved profile; every tool that looks at dishes must pass it on */
+  restrictions: Restrictions;
 }
 
 interface ToolDef<I extends z.ZodType, O extends z.ZodType> {
@@ -156,11 +159,11 @@ export async function run(
   const t0 = performance.now();
   let result: Record<string, unknown>;
   let error: ToolErrorBody | null = null;
-  const nul = hasNul(rawArgs);
+  const bad = hasBadText(rawArgs);
   try {
     const parsed = TOOLS[name].input.safeParse(rawArgs ?? {});
-    if (nul) {
-      error = validationBody(name, [{ path: [], message: NUL_REFUSED }]);
+    if (bad) {
+      error = validationBody(name, [{ path: [], message: BAD_TEXT }]);
     } else if (!parsed.success) {
       error = validationBody(name, parsed.error.issues);
     } else {
@@ -197,9 +200,9 @@ export async function run(
       userId: ctx.userId,
       tokenId: ctx.tokenId,
       tool: name,
-      requestId: typeof rid === 'string' && !nul ? scrubTokens(rid).slice(0, 80) : null,
+      requestId: typeof rid === 'string' && !bad ? scrubTokens(rid).slice(0, 80) : null,
       argsHash: argsHash(rawArgs),
-      argsRedacted: nul ? { refused: 'NUL' } : redactArgs(rawArgs), // the audit cannot store one either
+      argsRedacted: bad ? { refused: 'text' } : redactArgs(rawArgs), // the audit cannot store it either
       outcome: error ? 'error' : 'ok',
       errorCode: error?.code ?? null,
       latencyMs: performance.now() - t0,

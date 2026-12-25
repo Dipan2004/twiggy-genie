@@ -57,6 +57,27 @@ describe('parseLimit: clearly stated limits', () => {
     ['₹300 is the max', 300],
     ['yes, go up to 600', 600],
     ["it can't be more than 300", 300],
+    ['lower than 300', 300],
+    ['something cheaper than ₹300', 300],
+    ['at the most 300', 300],
+    ['less than or equal to 300', 300],
+    ['no higher than 300', 300],
+    ['not greater than 300 rupees', 300],
+    ['300 and under', 300],
+    ['300 or lower please', 300],
+    ['< 300', 300],
+    ['dosa <= ₹300', 300],
+    ['budget - 300', 300],
+    ['my budget is just 300', 300],
+    ['budget is only ₹300', 300],
+    ['price ceiling of 300', 300],
+    ['under 1.5k', 1500],
+    ['max ₹1.5K', 1500],
+    ['budget 2k', 2000],
+    ['2k max please', 2000],
+    ['within 1.25k rupees', 1250],
+    ['under 2 thousand', 2000],
+    ['no more than 5 hundred rupees', 500],
   ])('%j is ₹%i', (t, n) => expect(read(t)).toBe(n));
 });
 
@@ -190,8 +211,12 @@ describe('parseLimit: unclear limits are asked about, never guessed', () => {
     '₹300 per person',
     'max 300 a head',
     '1.5k',
-    'under 1.5k',
-    'budget 2k',
+    'around 1.5k',
+    'under 1.5k per person',
+    'budget 1.5k to 2k',
+    'under 1.2345k', // not a whole rupee
+    'under 1,5k',
+    'under 2k, actually 3k',
     'under three hundred',
     'max five hundred rupees',
     'under 299.50',
@@ -202,6 +227,9 @@ describe('parseLimit: unclear limits are asked about, never guessed', () => {
     'budget 200 to 300',
     'it does not have to be under 300',
     'not under 300',
+    'not lower than 300',
+    'nothing cheaper than ₹300',
+    "I don't want anything cheaper than 300",
     'I have ₹300',
     'under 0 rupees',
     'keep it below three-hundred',
@@ -231,7 +259,9 @@ describe('parseLimit: unclear limits are asked about, never guessed', () => {
     ])
       expect(read(t, { asked: true }), t).toBe(300);
     for (const t of ['300', '300 total']) expect(read(t), t).not.toBe(300);
-    expect(read('1.5k', { asked: true })).toBe('unclear');
+    for (const t of ['1.5k', '₹1.5k', '1.5k total please'])
+      expect(read(t, { asked: true }), t).toBe(1500);
+    expect(read('around 1.5k', { asked: true })).toBe('unclear');
     expect(read('yes', { asked: true })).toBe('none');
   });
   it('the question is about the whole order and quotes nothing the user wrote', () => {
@@ -327,4 +357,32 @@ describe('a limit is never a yes', () => {
     expect(isApproval('yes 1.5k', 1500)).toBe(false);
     expect(isApproval('yes, over budget is fine', 1250)).toBe(true);
   });
+});
+
+describe('parseLimit: numbers that are no money', () => {
+  it.each([
+    'add 2 dosas',
+    'not more than 3 rotis',
+    'up to 5',
+    'table for 25',
+    'within 30 minutes',
+    'under 45 mins please',
+    'by 8 pm',
+    'at 7:30',
+    'rating above 4.5',
+    'rating not lower than 4',
+    'spice < 3',
+    'I <3 dosas',
+    'my number is 9876543210',
+    'call me on 98765 43210',
+    'under 500 calories',
+    'under 2k calories',
+    'less than 1.5k kcal',
+    'within 5 km',
+    'the Masala Dosa costs ₹120',
+    'Masala Dosa (₹120)',
+    'pin code 560001',
+    'I am at 500 MG Road',
+    'the 2k restaurants here',
+  ])('%j', (t) => expect(read(t)).toBe('none'));
 });

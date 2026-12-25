@@ -23,6 +23,7 @@ import {
 } from '@twiggy/core';
 import type { Pool } from '@twiggy/db';
 import type { z } from 'zod';
+import { NO_RESTRICTIONS, tighten, type Restrictions } from '../auth/restrictions.js';
 import { McpToolError } from '../mcp/errors.js';
 import type * as S from '../mcp/schemas.js';
 
@@ -73,7 +74,7 @@ interface Caller {
 }
 
 /** The caller is whoever the bearer token resolves to: profile, saved location and city come from the database only. */
-async function loadCaller(pool: Pool, userId: string): Promise<Caller> {
+async function loadCaller(pool: Pool, userId: string, r: Restrictions): Promise<Caller> {
   const { rows } = await pool.query<{
     diet: string;
     allergens: string[];
@@ -93,7 +94,7 @@ async function loadCaller(pool: Pool, userId: string): Promise<Caller> {
       ? { lat: Number(u.home_lat), lng: Number(u.home_lng) }
       : null;
   const cityCentroid = u.city ? await loadCityCentroid(pool, u.city) : null;
-  return { profile, delivery, cityCentroid };
+  return { profile: tighten(profile, r), delivery, cityCentroid };
 }
 
 /** A6: the mean of the city's restaurant coordinates (null for a city the catalogue does not have). Shared with orders. */
@@ -232,8 +233,9 @@ export async function searchRestaurants(
   { pool, eta: etaCfg }: CatalogDeps,
   userId: string,
   input: SearchIn,
+  restrictions = NO_RESTRICTIONS,
 ): Promise<SearchOut> {
-  const caller = await loadCaller(pool, userId);
+  const caller = await loadCaller(pool, userId, restrictions);
   if (input.max_eta_minutes !== undefined && !hasDeliveryPoint(caller))
     throw new McpToolError(
       'VALIDATION',
@@ -379,8 +381,9 @@ export async function getMenu(
   { pool, eta: etaCfg }: CatalogDeps,
   userId: string,
   input: MenuIn,
+  restrictions = NO_RESTRICTIONS,
 ): Promise<MenuOut> {
-  const caller = await loadCaller(pool, userId);
+  const caller = await loadCaller(pool, userId, restrictions);
   const r = (
     await pool.query<RestaurantRow>(
       `SELECT id, name, city, cuisine, description, lat, lng, rating, is_open, price_band FROM restaurants WHERE id = $1`,

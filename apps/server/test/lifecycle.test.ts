@@ -429,7 +429,12 @@ describe('cancel_order', () => {
 });
 
 describe('arguments are strict (through the registry)', () => {
-  const ctx = (u: U) => ({ userId: u.id, tokenId: null, pool: h.pool });
+  const ctx = (u: U) => ({
+    userId: u.id,
+    tokenId: null,
+    pool: h.pool,
+    restrictions: { allergens: [] },
+  });
   const handlers = () =>
     ({ track_order: trackOrderTool(ld), cancel_order: cancelOrderTool(ld) }) as never;
   const logger = { error() {}, warn() {} } as never;

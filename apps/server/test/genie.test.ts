@@ -429,7 +429,7 @@ describe('a spending limit said in chat (A73)', () => {
     const { conv } = await toPreview(h, u, await dear());
     let ran = 0;
     script = (c) => (ran++, placeIt(c));
-    for (const t of ['around 300', '300 each', '1.5k budget', 'under 300, max 500']) {
+    for (const t of ['around 300', '300 each', 'around 1.5k', 'under 300, max 500']) {
       const r = await say(h, u, t, conv);
       expect(r).toMatchObject({
         status: 200,

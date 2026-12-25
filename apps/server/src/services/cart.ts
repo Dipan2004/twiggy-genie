@@ -17,6 +17,7 @@ import {
 } from '@twiggy/core';
 import { withTx, type Pool, type Tx } from '@twiggy/db';
 import type { z } from 'zod';
+import { NO_RESTRICTIONS, tighten } from '../auth/restrictions.js';
 import { McpToolError, type ErrorCode } from '../mcp/errors.js';
 import type * as S from '../mcp/schemas.js';
 
@@ -40,7 +41,12 @@ export interface Profile {
   budget_inr: number | null;
 }
 
-export async function loadProfile(db: Pool | Tx, userId: string): Promise<Profile> {
+/** The saved profile, tightened by what a chat added to it. */
+export async function loadProfile(
+  db: Pool | Tx,
+  userId: string,
+  restrictions = NO_RESTRICTIONS,
+): Promise<Profile> {
   const { rows } = await db.query<{
     diet: string;
     allergens: string[];
@@ -50,11 +56,14 @@ export async function loadProfile(db: Pool | Tx, userId: string): Promise<Profil
   const u = rows[0];
   if (!u) throw new McpToolError('NOT_FOUND', 'The account for this token no longer exists.');
   return {
-    profile: {
-      diet: normalizeDiet(u.diet) ?? 'any',
-      allergens: normalizeAllergens(u.allergens),
-      city: u.city,
-    },
+    profile: tighten(
+      {
+        diet: normalizeDiet(u.diet) ?? 'any',
+        allergens: normalizeAllergens(u.allergens),
+        city: u.city,
+      },
+      restrictions,
+    ),
     budget_inr: u.budget_inr,
   };
 }
@@ -123,8 +132,9 @@ export const OPEN_CART = `SELECT id, restaurant_id, version, order_cap_inr FROM 
 export async function viewCart(
   pool: Pool,
   userId: string,
+  restrictions = NO_RESTRICTIONS,
 ): Promise<{ cart: CartView; untrusted: true; untrusted_fields: string[] }> {
-  const p = await loadProfile(pool, userId);
+  const p = await loadProfile(pool, userId, restrictions);
   const cart = (await pool.query<CartRow>(OPEN_CART, [userId])).rows[0] ?? null;
   return { cart: await readCart(pool, cart, p), ...UNTRUSTED };
 }
@@ -166,8 +176,8 @@ export async function setOrderCap(
 
 export const BLOCK_TEXT: Record<string, string> = {
   RESTAURANT_CLOSED: 'its restaurant is closed',
-  ALLERGEN_BLOCKED: 'it contains an allergen on your profile',
-  ALLERGEN_UNVERIFIABLE: 'an allergen on your profile cannot be verified for it',
+  ALLERGEN_BLOCKED: 'it contains an allergen you avoid',
+  ALLERGEN_UNVERIFIABLE: 'an allergen you avoid cannot be verified for it',
   DIET_CONFLICT: 'it does not match your diet',
   CITY_UNSUPPORTED: 'its restaurant does not deliver to the city on your profile',
   VALIDATION: 'your profile is incomplete',
@@ -256,11 +266,12 @@ export async function addToCart(
   pool: Pool,
   userId: string,
   input: AddIn,
+  restrictions = NO_RESTRICTIONS,
 ): Promise<CartOut & { untrusted: true; untrusted_fields: string[] }> {
   const beneficiary = input.beneficiary?.trim() || 'self';
   return withTx(
     async (tx) => {
-      const p = await loadProfile(tx, userId);
+      const p = await loadProfile(tx, userId, restrictions);
       const cart = await lockOpenCart(tx, userId);
 
       // request_id dedup (A46): a repeat inside the window changes nothing and reports idempotent_replay

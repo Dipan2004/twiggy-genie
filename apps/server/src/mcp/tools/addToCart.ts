@@ -3,4 +3,4 @@ import { addToCart } from '../../services/cart.js';
 import type { ToolContext, ToolHandlers } from '../registry.js';
 
 export const addToCartTool = (): ToolHandlers['add_to_cart'] => (input, ctx: ToolContext) =>
-  addToCart(ctx.pool, ctx.userId, input);
+  addToCart(ctx.pool, ctx.userId, input, ctx.restrictions);

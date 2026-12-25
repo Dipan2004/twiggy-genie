@@ -3,10 +3,11 @@
  * Plain parameterised SQL; time comparisons use the database clock so there is one source of truth.
  * Nothing here logs. Secrets (passwords, raw tokens, session ids) never leave the functions that handle them.
  */
+import { normalizeAllergens, normalizeDiet } from '@twiggy/core';
 import { withTx, type Pool, type Tx } from '@twiggy/db';
 import { HttpError } from '../http.js';
 import type { ProfileUpdate, SignupInput } from '../schemas/profile.js';
-import { restrictionScopes, type Restrictions } from './restrictions.js';
+import { restrictionScopes, tighten, type Restrictions } from './restrictions.js';
 import { newSecret, newToken, sha256, TOKEN_RE, type TokenKind } from './crypto.js';
 
 type Db = Pool | Tx;
@@ -151,6 +152,24 @@ export async function updateProfile(
   return rows[0] ?? null;
 }
 
+/** Adds what the person stated in a chat, and agreed to save, to their profile. Read and written under one row lock; it only tightens. */
+export async function tightenProfile(tx: Tx, id: string, r: Restrictions): Promise<void> {
+  const { rows } = await tx.query<{ diet: string; allergens: string[] }>(
+    'SELECT diet, allergens FROM users WHERE id = $1 FOR UPDATE',
+    [id],
+  );
+  const now = rows[0]!;
+  const next = tighten(
+    { diet: normalizeDiet(now.diet) ?? 'any', allergens: normalizeAllergens(now.allergens) },
+    r,
+  );
+  await tx.query('UPDATE users SET diet = $2, allergens = $3 WHERE id = $1', [
+    id,
+    next.diet,
+    next.allergens,
+  ]);
+}
+
 // ───────────── cookie sessions ─────────────
 export async function createSession(
   pool: Pool,
@@ -251,7 +270,7 @@ export async function findBearer(pool: Pool, raw: string): Promise<BearerAuth | 
 
 /**
  * A short-lived `agent` token for ONE Genie turn: the agent calls /mcp as the user, nothing more. Revoke it when the turn ends.
- * `restrictions` are only stored in the scopes for now; no tool reads them yet (see restrictions.ts).
+ * `restrictions` are what the person stated in the chat: they travel in the scopes, and every tool obeys them.
  */
 export async function mintAgentToken(
   db: Db,

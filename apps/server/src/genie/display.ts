@@ -33,7 +33,11 @@ export function toDisplay(rows: StoredMessage[]): DisplayRow[] {
       delete card.genie;
       out.push({ role: 'card', card });
     } else if (m.role === 'user') {
-      const t = typeof m.content === 'string' ? m.content : '';
+      // a click in the cart panel is stored as a text part: the server wrote it, with a dish name in it
+      const t =
+        typeof m.content === 'string'
+          ? m.content
+          : ((m.content as { text?: string }[])[0]?.text ?? '');
       out.push({
         role: 'user',
         text: t === APPROVE_CLICK_TEXT ? 'Approved the order preview.' : t,

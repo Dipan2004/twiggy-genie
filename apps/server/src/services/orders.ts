@@ -27,6 +27,7 @@ import {
 } from '@twiggy/core';
 import { withTx, type Pool, type Tx } from '@twiggy/db';
 import type { z } from 'zod';
+import { NO_RESTRICTIONS, tighten, type Restrictions } from '../auth/restrictions.js';
 import { McpToolError, type ErrorCode } from '../mcp/errors.js';
 import type * as S from '../mcp/schemas.js';
 import { loadCityCentroid } from './catalog.js';
@@ -118,14 +119,18 @@ async function evaluateCart(
   deps: OrderDeps,
   userId: string,
   cart: CartRow,
+  restrictions: Restrictions,
   lock = false,
 ): Promise<State> {
   const user = await loadUser(tx, userId, lock);
-  const profile: UserProfile = {
-    diet: normalizeDiet(user.diet) ?? 'any',
-    allergens: normalizeAllergens(user.allergens),
-    city: user.city,
-  };
+  const profile: UserProfile = tighten(
+    {
+      diet: normalizeDiet(user.diet) ?? 'any',
+      allergens: normalizeAllergens(user.allergens),
+      city: user.city,
+    },
+    restrictions,
+  );
   const lines = (
     await tx.query<LineRow>(
       `SELECT l.dish_id, l.beneficiary_key, l.qty, d.name, d.price_inr, d.prep_minutes, d.veg_type, d.jain_friendly,
@@ -257,6 +262,7 @@ export async function previewOrder(
   deps: OrderDeps,
   userId: string,
   input: PreviewIn,
+  restrictions = NO_RESTRICTIONS,
 ): Promise<PreviewOut> {
   const done = await withTx(
     async (tx) => {
@@ -292,7 +298,7 @@ export async function previewOrder(
       }
       const cart = (await tx.query<CartRow>(OPEN_CART, [userId])).rows[0]!; // version as bumped by the triggers
       // 3. revalidate every line against the live profile, prices and open status
-      const st = await evaluateCart(tx, deps, userId, cart);
+      const st = await evaluateCart(tx, deps, userId, cart, restrictions);
       if (st.blocked.length) throw blockedCartError(st.blocked);
       if (!st.eta.ok)
         throw new McpToolError(
@@ -550,6 +556,7 @@ export async function placeOrder(
   deps: OrderDeps,
   userId: string,
   input: PlaceIn,
+  restrictions = NO_RESTRICTIONS,
 ): Promise<PlaceOut> {
   // 1. non-locking lookup by (hash, user): unknown, foreign and garbage ids are the same NOT_FOUND
   const found = (
@@ -603,7 +610,7 @@ export async function placeOrder(
         // 5. is it still what the user was shown? version first, then the full fingerprint from live rows
         if (cart.status !== 'OPEN') throw new StaleSignal(pv.id, 'cart_not_open');
         if (cart.version !== pv.cart_version) throw new StaleSignal(pv.id, 'cart_version');
-        const st = await evaluateCart(tx, deps, userId, cart, true);
+        const st = await evaluateCart(tx, deps, userId, cart, restrictions, true);
         // no fingerprint means the ETA or the budget no longer resolves: stale. `!st.eta.ok` also narrows the type, so the
         // order below can only ever store the ETA that was computed (a non-null fingerprint implies it)
         if (!st.fingerprint || !st.eta.ok) throw new StaleSignal(pv.id, 'state');

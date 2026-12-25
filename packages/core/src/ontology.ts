@@ -45,23 +45,26 @@ export const baseName = (name: string): string => name.replace(SIZE_SUFFIX, '');
 const WORDS: readonly (readonly [readonly string[], string])[] = [
   [
     ['peanut'],
-    'peanuts groundnut groundnuts mungfali mungphali moongfali moongphali peanut_butter',
+    'peanuts groundnut groundnuts mungfali mungphali moongfali moongphali peanut_butter ground_nut ground_nuts pea_nut pea_nuts',
   ],
   [['peanut', 'tree_nut'], 'nut nuts'], // deliberately BOTH
   [
     ['tree_nut'],
-    'tree_nuts treenut treenuts almond almonds badam cashew cashews kaju walnut walnuts akhrot pistachio pistachios pista hazelnut hazelnuts pecan pecans',
+    'tree_nuts treenut treenuts almond almonds badam cashew cashews kaju walnut walnuts akhrot pistachio pistachios pista hazelnut hazelnuts pecan pecans almond_nut almond_nuts cashew_nut cashew_nuts wal_nut wal_nuts pistachio_nut pistachio_nuts hazel_nut hazel_nuts pecan_nut pecan_nuts brazil_nut brazil_nuts macadamia macadamias macadamia_nut macadamia_nuts',
   ],
   [
     ['dairy'],
     'milk doodh dudh lactose lactose_intolerant lactose_intolerance casein whey dairy_products milk_products cheese paneer butter ghee curd dahi yogurt yoghurt cream malai',
   ],
   [['gluten'], 'wheat wheat_flour maida atta sooji suji rava semolina barley rye celiac coeliac'],
-  [['soy'], 'soya soybean soybeans soya_bean soya_beans soyabean soyabeans soy_sauce tofu'],
+  [
+    ['soy'],
+    'soya soy_bean soy_beans soybean soybeans soya_bean soya_beans soyabean soyabeans soy_sauce tofu',
+  ],
   [['egg'], 'eggs anda ande egg_white egg_whites egg_yolk egg_yolks'],
   [
     ['shellfish'],
-    'shrimp shrimps prawn prawns jhinga crab crabs lobster lobsters crustacean crustaceans',
+    'shell_fish shrimp shrimps prawn prawns jhinga crab crabs lobster lobsters crustacean crustaceans',
   ],
   [['fish'], 'machli machhli'],
   [['fish', 'shellfish'], 'seafood sea_food'],
@@ -83,7 +86,9 @@ export function normalizeAllergens(raw: readonly string[]): string[] {
       .toLowerCase()
       .replace(/[\s-]+/g, '_');
     if (!key) continue;
-    for (const a of ALIASES.get(key) ?? [key]) if (!out.includes(a)) out.push(a);
+    const word = key.replace(/_allerg(?:y|ic)$/, ''); // "peanut allergy": dropped only if a known word is left
+    const known = ALIASES.get(word) ?? (COVERED_ALLERGENS.includes(word) ? [word] : [key]);
+    for (const a of known) if (!out.includes(a)) out.push(a);
   }
   return out;
 }
