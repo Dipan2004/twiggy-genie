@@ -169,6 +169,8 @@ Brief is silent on tool **argument** signatures; the shapes in `HANDOFF.md` §4.
 
 2026-12-25 · T16/ci · CI FAILED ONCE WITH EVERY TEST PASSING (1,968 of 1,968). The test helper's admin pool reported closed before its socket was, so Postgres could be stopped under it and the shutdown message became an uncaught error. The helper now uses one connection per database and waits for it to close. No product code involved.
 
-2026-12-25 · T02 · OPEN: the alias lookups in `packages/core` use plain objects, so `normalizeDiet('constructor')` returns a function and `normalizeAllergens(['constructor'])` throws a TypeError. Smallest fix: `Object.hasOwn` in `aliases.ts` and `ontology.ts`. Planned with T4.
+2026-12-25 · T02 · FIXED (`0df4466`): the alias lookups in `packages/core` used plain objects, so `normalizeDiet('constructor')` returns a function and `normalizeAllergens(['constructor'])` throws a TypeError. Now only a map's own keys count: a 400 as a diet, a blocking unknown as an allergen.
 
 2026-12-25 · T13 · RETRY DOUBLED A CART CHANGE. Retry after a dropped connection sent the message as a new one, so one dosa became two. Fixed: `client_message_id`, a stored finished turn and derived request ids; no migration. Known limits: a retry after the cart's five-minute request-id window, a different choice by the model after a crash, and a message typed again by hand. Evidence: `apps/server/test/genieRetry.test.ts`.
+
+2026-12-25 · T06, T07, T16 · NUL CHARACTER GAVE A 500. PostgreSQL cannot store U+0000. FIXED (`080cc19`): in client text it is a 400 over HTTP and `VALIDATION` over MCP, with an audit row that leaves out the arguments; one written by the model is dropped when the turn is saved.
