@@ -122,6 +122,8 @@ export interface ChatReply {
 }
 export interface Acting {
   conversation_id?: string;
+  /** made once per message, click or cart action, and sent again by Retry: the server does not run a finished one twice */
+  client_message_id?: string;
   message?: string;
   approve?: boolean;
   /** the preview card on the screen (null: none): the Approve button's own, or the newest one while the person typed */
