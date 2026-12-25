@@ -20,6 +20,7 @@ Release is blocked until every M row says **Verified**. Only the integration lea
 | T1 First deployment | Deployed, interim | `6d0f1d2` | https://twiggy-genie-9p61.onrender.com, see "Public check" below. Cold start (P0-52) not measured |
 | T2 Exact, single-turn consent | Accepted locally | `ecec779`, `b78f202`, `d8f639a` | `acceptance/consent.test.ts` (49 tests), first rejected with three defects; `approvalTurn.test.ts` |
 | T3 Complete tool output, allergens per dish | Accepted locally | `9021b2d` | `acceptance/ordersAndOutput.test.ts` |
+| T4 Allergy words | Built, not verified | `0df4466` | `ontology.test.ts`; the seed hash is unchanged, so no reseed |
 | T11 Personal MCP tokens | Accepted locally, follow-up open | `8dfb288`, `52cecf2`, `cef0615` | `acceptance/accountsAndTokens.test.ts`; both fixes passed their re-test. Owner decision 2026-12-25: the unanswered spending-limit question stays in Genie chat; tests for the saved rules and the token page text are to do. F3 is open |
 | T13 Safe retries | Accepted locally | `b8c9655`, `f435fa0` | `acceptance/chatRetry.test.ts`, which also pins the known limits; `genieRetry.test.ts` |
 | T15 Continuous integration | Green; response headers not started | `396d5ec`, `2cd6a1f` | Run 51805025440 on `6d0f1d2`: static, tests, acceptance and scripted-eval all passed |
@@ -41,6 +42,6 @@ Release is blocked until every M row says **Verified**. Only the integration lea
 ## Findings
 | Id | Severity | Finding | Status |
 |---|---|---|---|
-| F1 | Medium | `crypto.argon2` in Node 24.15 blocks the main thread for about half of each password hash (bare probe, no framework: Windows 87 to 148 ms per call, Linux 33 to 60 ms on the same laptop). The comment in `auth/hasher.ts` that hashing never blocks the event loop is wrong. It is why the 250 ms test in `crypto.test.ts` fails on Windows. The limit stays. **Mandatory before the freeze (owner, 2026-12-25).** | Open: design for review 1, not built |
-| F2 | Medium | "constructor" and "__proto__" as a diet or an allergen give a 500 at signup, profile and `/api/eval/token` | Open: fix approved with T4 |
-| F3 | Low | A token sent as the `request_id` of `add_to_cart` is stored in the clear in `cart_requests.request_id`. It is in neither `tool_audit` nor the logs | Open: refusal approved 2026-12-25, not merged |
+| F1 | Medium | `crypto.argon2` in Node 24.15 blocks the main thread for about half of each password hash (bare probe, no framework: Windows 87 to 148 ms per call, Linux 33 to 60 ms on the same laptop). The comment in `auth/hasher.ts` that hashing never blocks the event loop is wrong. It is why the 250 ms test in `crypto.test.ts` fails on Windows. The limit stays. **Mandatory before the freeze (owner, 2026-12-25).** | Built in `659c719`, not verified. Stall at 0.5 and 0.1 CPU not measured |
+| F2 | Medium | "constructor" and "__proto__" as a diet or an allergen give a 500 at signup, profile and `/api/eval/token` | Fixed in `0df4466`, not verified |
+| F3 | Low | A token sent as the `request_id` of `add_to_cart` is stored in the clear in `cart_requests.request_id`. It is in neither `tool_audit` nor the logs | Fixed in `6ef2e54`, not verified |
