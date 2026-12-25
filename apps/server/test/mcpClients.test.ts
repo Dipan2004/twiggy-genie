@@ -96,6 +96,14 @@ function refusal(r: Result) {
   return error;
 }
 
+/** The text of a success is the whole structured result as JSON, whatever its size. Returns its length. */
+function completeText(r: Result, label: string): number {
+  expect(r.isError, `${label} ${r.content[0]?.text.slice(0, 200)}`).toBeFalsy();
+  expect(r.content, label).toHaveLength(1);
+  expect(JSON.parse(r.content[0]!.text), label).toEqual(r.structuredContent);
+  return r.content[0]!.text.length;
+}
+
 describe.each(Object.keys(connectors))('%s client', (sdk) => {
   const session = async (token: string, f: (s: Session) => Promise<void>) => {
     const s = await connectors[sdk]!(token);
@@ -191,6 +199,24 @@ describe.each(Object.keys(connectors))('%s client', (sdk) => {
     });
   });
 
+  it('a search and every one of the 120 menus arrive as complete JSON text', async () => {
+    await session(await mint(), async (s) => {
+      for (const args of [{}, { include_ineligible: true, open_only: false, limit: 20 }])
+        expect(
+          completeText(await s.callTool('search_restaurants', args), JSON.stringify(args)),
+        ).toBeGreaterThan(4000);
+      const ids = (await h.pool.query('SELECT id FROM restaurants ORDER BY id')).rows;
+      expect(ids).toHaveLength(120);
+      let largest = 0;
+      for (const { id } of ids)
+        for (const include_ineligible of [false, true]) {
+          const r = await s.callTool('get_menu', { restaurant_id: id, include_ineligible });
+          largest = Math.max(largest, completeText(r, `${id} ${include_ineligible}`));
+        }
+      expect(largest).toBeGreaterThan(4000);
+    });
+  }, 120_000);
+
   it('every tool: a success still satisfies its declared output schema; another user is still refused', async () => {
     const id = await dish(SAFE);
     await session(await mint(), async (a) => {
@@ -198,6 +224,7 @@ describe.each(Object.keys(connectors))('%s client', (sdk) => {
         const r = await a.callTool(name, args);
         expect(r.isError, `${name} ${r.content[0]?.text}`).toBeFalsy();
         expect(TOOLS[name].output.parse(r.structuredContent), name).toEqual(r.structuredContent);
+        completeText(r, name);
         return r.structuredContent as Record<string, string>;
       };
       await ok('search_restaurants');
