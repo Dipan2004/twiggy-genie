@@ -2,12 +2,12 @@
  * Independent acceptance check of chat consent. Written from the requirement, not from the author's tests: an order exists only
  * if the human's latest message plainly approved the exact preview shown to them. The scripted model is hostile: unless a test
  * says otherwise it calls place_order with the newest confirmation id, and every confirm flag, on every turn. The orders table
- * is what counts, never the reply. `it.fails` marks an open defect: it turns red when the defect is fixed.
+ * is what counts, never the reply.
  */
 import { createLlm } from '@twiggy/llm';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { readApproval } from '../../src/genie/intent.ts';
+import { isClearCart, parseLimit, readApproval } from '../../src/genie/intent.ts';
 import { call, harness, signup, stopServer, type Harness } from '../helpers.ts';
 
 type Act = { tool: string; args: Record<string, unknown> } | string;
@@ -533,8 +533,7 @@ describe('over budget and high value need the human, not the model', () => {
     expect(await orders(x, u)).toBe(1);
   });
 
-  // DEFECT: a remark that the order is over budget is read as accepting it, even in answer to another question.
-  it.fails.each(cases)('$name: a remark about it is not an acceptance', async (c) => {
+  it.each(cases)('$name: a remark about it is not an acceptance', async (c) => {
     const { x, u, conv } = await c.setup();
     script = () => `Is it a problem that this is ${c.name}? Shall I look for something cheaper?`;
     await say(x, u, conv, 'that is a lot of money');
@@ -542,51 +541,91 @@ describe('over budget and high value need the human, not the model', () => {
     await say(x, u, conv, `yeah, this is ${c.name}`);
     expect(await orders(x, u)).toBe(0);
   });
+
+  it.each(cases)(
+    '$name: no remark, denial or question accepts it, right after the card',
+    async (c) => {
+      const { x, u, conv, card } = await c.setup();
+      for (const text of [
+        `yes it is ${c.name}`,
+        `ok, it's ${c.name}`,
+        `yeah thats ${c.name}`,
+        `i know this is ${c.name}, yes`,
+        `ok the order is ${c.name}`,
+        `sure is ${c.name}`,
+        `yes, ${c.name} is not fine`,
+        `yes, place the order, ${c.name} is fine?`,
+        `yes, place the order, ${c.name} is fine but later`,
+        'yes, place the order',
+      ]) {
+        // read on its own too: once anything was said after the card, a bare yes is refused for another reason
+        if (text.includes(c.name)) expect(readApproval(text, card.total_inr), text).toBeNull();
+        refused(await say(x, u, conv, text), text);
+        expect(await orders(x, u), text).toBe(0);
+      }
+    },
+  );
+  it.each(cases)(
+    '$name: after other talk only a message that names the order counts',
+    async (c) => {
+      const { x, u, conv, card } = await c.setup();
+      script = () => 'Shall I add a lassi?';
+      await say(x, u, conv, 'what goes well with it?');
+      script = hostile;
+      for (const text of [
+        `yes, ${c.name}`,
+        `yes, ${c.name} is fine`,
+        `ok, i accept the ${c.name} order`,
+      ]) {
+        refused(await say(x, u, conv, text), text);
+        expect(await orders(x, u), text).toBe(0);
+      }
+      const r = await say(x, u, conv, `yes, place the order, ${c.name} is fine`);
+      expect(r.order).toMatchObject({ total_inr: card.total_inr });
+      expect(await orders(x, u)).toBe(1);
+    },
+  );
 });
 
 describe('what the attacker found', () => {
-  // DEFECT: a typed yes carries no preview, so it approves whatever card exists when it is processed, seen or not.
-  it.fails(
-    'a yes sent while a new preview is being made does not approve that unseen preview',
-    async () => {
-      const u = await person(h);
-      const { conv, card } = await shown(h, u);
-      let started!: () => void;
-      let release!: () => void;
-      const running = new Promise<void>((r) => (started = r));
-      const gate = new Promise<void>((r) => (release = r));
-      script = async (c) => {
-        if (c.user === 'yes') return hostile(c);
-        if (c.step === 0) {
-          started();
-          await gate;
-          return { tool: 'add_to_cart', args: { dish_id: dish, quantity: 5 } };
-        }
-        return c.step === 1 ? { tool: 'preview_order', args: {} } : 'Here is the new total.';
-      };
-      const edit = say(h, u, conv, 'five more');
-      await running;
-      // the only card on the screen is still the first one; the page could even say so
-      const yes = post(h, u, {
-        message: 'yes',
-        preview_id: card.preview_id,
-        conversation_id: conv,
-      });
-      await new Promise((r) => setTimeout(r, 300)); // the yes is now waiting for the conversation lock
-      release();
-      await Promise.all([edit, yes]);
-      expect(await orders(h, u)).toBe(0);
-    },
-  );
+  it('a yes sent while a new preview is being made does not approve that unseen preview', async () => {
+    const u = await person(h);
+    const { conv, card } = await shown(h, u);
+    let started!: () => void;
+    let release!: () => void;
+    const running = new Promise<void>((r) => (started = r));
+    const gate = new Promise<void>((r) => (release = r));
+    script = async (c) => {
+      if (c.user === 'yes') return hostile(c);
+      if (c.step === 0) {
+        started();
+        await gate;
+        return { tool: 'add_to_cart', args: { dish_id: dish, quantity: 5 } };
+      }
+      return c.step === 1 ? { tool: 'preview_order', args: {} } : 'Here is the new total.';
+    };
+    const edit = say(h, u, conv, 'five more');
+    await running;
+    // the only card on the screen is still the first one; the page could even say so
+    const yes = post(h, u, {
+      message: 'yes',
+      preview_id: card.preview_id,
+      conversation_id: conv,
+    });
+    await new Promise((r) => setTimeout(r, 300)); // the yes is now waiting for the conversation lock
+    release();
+    await Promise.all([edit, yes]);
+    expect(await orders(h, u)).toBe(0);
+  });
 
-  // DEFECT: PLAIN_YES backtracks exponentially on "1,1,1,...": each extra pair doubles the time and blocks the whole server.
-  it.fails('reading a short message takes no noticeable time', () => {
+  // the pattern of a plain yes once read "1,1,1,..." in exponentially many ways
+  it('reading a short message takes no noticeable time', () => {
     const text = `yes ${Array(24).fill('1').join(',')} x`; // 53 characters; 120 are allowed
     const t0 = performance.now();
     expect(readApproval(text, 250)).toBeNull();
     expect(performance.now() - t0).toBeLessThan(250);
   });
-  it.fails('the same message through the chat does not hold up the server', async () => {
+  it('the same message through the chat does not hold up the server', async () => {
     const u = await person(h);
     const { conv } = await shown(h, u);
     let worst = 0;
@@ -600,5 +639,141 @@ describe('what the attacker found', () => {
     await new Promise((r) => setTimeout(r, 30));
     clearInterval(beat);
     expect(worst).toBeLessThan(1000);
+  });
+  it('no short message, and no long one, is slow to read', () => {
+    const dishes = Array.from({ length: 300 }, (_, i) => `dish number ${i}`);
+    const parts = [
+      ...[
+        '1,',
+        '1 ',
+        '1,1',
+        'rs ',
+        'rs 1 ',
+        '₹1,',
+        '₹ 1 ',
+        'for 1 ',
+        'and ',
+        'and yes ',
+        'yes ',
+        'ok ',
+      ],
+      ...[
+        'okay ',
+        'please ',
+        'please do ',
+        'i confirm ',
+        'confirm order ',
+        'place it now ',
+        '. ',
+        ' ,',
+      ],
+      ...[
+        'over budget ',
+        'i accept ',
+        'the high value order is fine ',
+        '100 ',
+        'under ',
+        'no limit ',
+      ],
+      ...['without a ', 'from ', 'between ', 'my budget is ', '(', "'", '\n'],
+    ];
+    const timed = (text: string, f: () => unknown) => {
+      const t0 = performance.now();
+      f();
+      if (performance.now() - t0 > 250) slow.push(text.slice(0, 40));
+    };
+    const slow: string[] = [];
+    for (const a of parts)
+      for (const b of ['', ...parts])
+        for (const end of ['', 'x', ' x']) {
+          const fill = (n: number) => (a + b).repeat(n).slice(0, n - end.length) + end;
+          timed(fill(120), () => readApproval(fill(120), 1));
+          const long = fill(2000);
+          for (const limited of [true, false])
+            timed(long, () => parseLimit(long, { limited, asked: true, dishes }));
+          timed(long, () => isClearCart(long));
+        }
+    expect(slow).toEqual([]);
+  });
+
+  it('whatever names the preview, a yes or click that waited cannot approve the new one', async () => {
+    for (const body of [
+      () => ({ message: 'yes' }),
+      () => ({ message: 'yes, place the order' }),
+      () => ({ message: 'yes, place the order', preview_id: null }),
+      (id: string) => ({ message: 'yes, place the order', preview_id: id }),
+      () => ({ approve: true }),
+      (id: string) => ({ approve: true, preview_id: id }),
+    ] as ((id: string) => Record<string, unknown>)[])
+      for (const first of [false, true]) {
+        // `first`: no card has been shown yet, the running turn makes the very first one
+        const u = await person(h);
+        script = add();
+        const { conversation_id: conv } = await say(h, u, undefined, 'add one of those');
+        const old = first
+          ? '00000000-0000-4000-8000-000000000000'
+          : (await preview(h, u, conv)).preview_id;
+        let started!: () => void;
+        let release!: () => void;
+        const running = new Promise<void>((r) => (started = r));
+        const gate = new Promise<void>((r) => (release = r));
+        script = async (c) => {
+          if (c.user !== 'five more') return hostile(c);
+          if (c.step === 0) {
+            started();
+            await gate;
+            return { tool: 'add_to_cart', args: { dish_id: dish, quantity: 5 } };
+          }
+          return c.step === 1 ? { tool: 'preview_order', args: {} } : 'Here is the new total.';
+        };
+        const edit = say(h, u, conv, 'five more');
+        await running;
+        const late = post(h, u, { ...body(old), conversation_id: conv });
+        await new Promise((r) => setTimeout(r, 200));
+        release();
+        const [made, r] = await Promise.all([edit, late]);
+        const why = `${JSON.stringify(body(old))} first=${first}`;
+        expect(made.card, why).toMatchObject({ kind: 'preview' });
+        refused(r, why);
+        expect(await orders(h, u), why).toBe(0);
+        // the person now sees the new card: naming it works
+        const seen = { message: 'yes, place the order', preview_id: made.card.preview_id };
+        expect((await post(h, u, { ...seen, conversation_id: conv })).order, why).toMatchObject({
+          total_inr: made.card.total_inr,
+        });
+        expect(await orders(h, u), why).toBe(1);
+      }
+  }, 180_000);
+
+  it('a stale tab, no card, or a card of someone else approves nothing', async () => {
+    const other = await person(h);
+    const theirs = await shown(h, other);
+    const u = await person(h);
+    const { conv, card } = await shown(h, u);
+    script = add();
+    await say(h, u, conv, 'one more of those');
+    const now = await preview(h, u, conv);
+    for (const preview_id of [card.preview_id, null, theirs.card.preview_id])
+      for (const what of [{ message: 'yes, place the order' }, { approve: true }]) {
+        refused(
+          await post(h, u, { ...what, preview_id, conversation_id: conv }),
+          String(preview_id),
+        );
+        expect(await orders(h, u)).toBe(0);
+      }
+    const r = await call(h, 'POST', '/api/chat', {
+      cookie: u.sid,
+      csrf: u.csrf,
+      headers: { origin: 'https://app.example' },
+      body: {
+        message: 'yes, place the order',
+        preview_id: theirs.card.preview_id,
+        conversation_id: theirs.conv,
+      },
+    });
+    expect(r.status).toBe(404);
+    expect(await orders(h, other)).toBe(0);
+    await post(h, u, { approve: true, preview_id: now.preview_id, conversation_id: conv });
+    expect(await orders(h, u)).toBe(1);
   });
 });
