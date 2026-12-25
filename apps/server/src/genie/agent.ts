@@ -270,9 +270,7 @@ export async function runAgentTurn(d: {
           if (ok && t.name === 'get_menu') menu = body;
           if (ok && t.name === 'preview_order') previews.push(body);
           if (ok && t.name === 'place_order') orders.push(body);
-          return t.name === 'search_restaurants' || t.name === 'get_menu'
-            ? withoutEtaBasis(body)
-            : body;
+          return withoutEtaBasis(body);
         },
       });
     }

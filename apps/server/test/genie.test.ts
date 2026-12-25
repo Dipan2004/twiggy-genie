@@ -1938,7 +1938,7 @@ describe('T16 web plane: cookie-only read routes, history, results, streaming, b
     expect(JSON.stringify(res)).not.toContain('"description"');
   });
 
-  it('the model gets search and menu results without the ETA working; the result cards and /mcp still have what they had', async () => {
+  it('the model gets search, menu and preview results without the ETA working; the result cards and /mcp still have what they had', async () => {
     const u = await person(h);
     const menuOf = (c: Ctx) => /restaurant_id\\?":\\?"(R\d+)/.exec(c.seen)![1];
     let seen = '';
@@ -1956,6 +1956,18 @@ describe('T16 web plane: cookie-only read routes, history, results, streaming, b
     expect(seen).not.toContain('eta_basis');
     expect(r.json.results.restaurants[0].eta_minutes).toEqual(expect.any(Number));
     expect(r.json.results.menu.dishes[0].eta_minutes).toEqual(expect.any(Number));
+
+    // every other tool too: only preview_order has the field, and its card keeps the ETA
+    const { conv, card } = await toPreview(h, await person(h), await dishOf(h));
+    expect(card.eta_minutes).toEqual(expect.any(Number));
+    const results = await q(
+      h,
+      `SELECT content::text AS t FROM messages WHERE conversation_id = $1 AND role = 'tool' ORDER BY id`,
+      [conv],
+    );
+    expect(results).toHaveLength(2); // what the model got: add_to_cart, preview_order
+    expect(results[1].t).toMatch(/confirmation_id.*eta_minutes|eta_minutes.*confirmation_id/);
+    expect(results.map((r) => r.t).join()).not.toContain('eta_basis');
 
     // the same default search through /mcp, as any other client gets it
     const { token } = await mintAgentToken(h.pool, u.id, 60);
