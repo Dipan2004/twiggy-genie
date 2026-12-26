@@ -16,10 +16,12 @@ let modelSays = 'Fine.';
 let held = 0;
 let hold: Promise<void> = Promise.resolve();
 let results: string[] = []; // of the tools of the last turn
+let prompt = ''; // the last one the model was given
 const ID = '<confirmation>';
 const mock = new MockLanguageModelV4({
   doGenerate: (async (p: { prompt: { role: string; content: unknown }[] }) => {
     const at = p.prompt.findLastIndex((m) => m.role === 'user');
+    prompt = JSON.stringify(p.prompt);
     const tools = p.prompt.slice(at + 1).filter((m) => m.role === 'tool');
     results = tools.map((m) => JSON.stringify(m.content));
     if (JSON.stringify(p.prompt[at]).includes('slow ')) {
@@ -456,5 +458,111 @@ describe('two messages per person', () => {
     expect([a.status, b.status, c.status, d.status]).toEqual([200, 200, 200, 200]);
     expect(b.json).toEqual(a.json);
     expect((await post(u, { message: 'four' })).status).toBe(200);
+  });
+});
+
+describe('the line about applied allergies belongs to the server', () => {
+  // word for word what the real model wrote on 2026-12-26, one run each, when nothing had been saved
+  const FAILED = [
+    "Updated order preview with your peanut allergy applied:\n- **Item:** Paneer Biryani (Regular) × 2 from Masala Point 100\n- **Total:** ₹572\n- **ETA:** 16 minutes\n- **Delivery address:** 1 Test Street\n- **Diet applied:** veg\n- **Allergies applied:** peanut\n- **Known allergens in cart:** dairy, tree_nut\nPlease confirm if you'd like to place this order.\nAllergies and diet applied to this order: only vegetarian dishes, no peanut (saved on your profile). Known allergens in your cart: dairy, tree nut.",
+    "Updated order preview with your peanut allergy applied:\n- **Item:** Paneer Biryani (Regular) x2 from Masala Point 100\n- **Total:** ₹572\n- **ETA:** 16 minutes\n- **Delivery address:** 1 Test Street\n- **Diet applied:** veg\n- **Allergens in your cart:** dairy, tree nut\n- **Allergy applied:** peanut\nPlease confirm if you'd like to place this order.\nAllergies and diet applied to this order: only vegetarian dishes, and peanut allergy (saved on your profile). Known allergens in your cart: dairy, tree nut.",
+  ];
+  const SERVER = /Allergies and diet applied to this order: [^\n]*/g;
+  const start = async (over: Record<string, unknown> = {}) => {
+    const u = await person({ diet: 'veg', ...over });
+    const { rows } = await h.pool.query(
+      `SELECT d.id FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+        WHERE r.is_open AND r.city = 'Bengaluru' AND d.veg_type = 'veg' AND d.price_inr BETWEEN 100 AND 400
+          AND NOT d.allergens_present::text[] && '{egg,peanut}' ORDER BY d.id LIMIT 1`,
+    );
+    const { conv } = await say(u, 'go', undefined, add(rows[0].id));
+    return { u, conv };
+  };
+
+  it.each(FAILED)(
+    'the two failed replies: the false claim is gone, the rest and the total stay (%#)',
+    async (words) => {
+      const { u, conv } = await start();
+      modelSays = words;
+      const r = await say(u, "I'm allergic to peanuts", conv, PREVIEW);
+      expect(r.reply).not.toMatch(/peanut[^\n;]*saved on your profile/);
+      expect(r.reply.match(SERVER)).toHaveLength(1);
+      expect(r.reply).toContain(r.card.safety);
+      expect(r.card.safety).toMatch(/nothing with peanut \(from this chat\)/);
+      expect(r.reply).toContain('- **Total:** ₹572');
+      expect(r.reply).toContain("Please confirm if you'd like to place this order.");
+      // the server's own question is untouched, and its answer is still understood
+      expect(r.reply).toMatch(/Shall I save it to your profile\? Say "save it" or "don't save"/);
+      const no = await say(u, "don't save", conv);
+      expect(no.reply).toMatch(/^Not saved\. It still applies in this chat/);
+    },
+  );
+
+  it('the model never sees the line; the stored rows and the page still have it', async () => {
+    const { u, conv } = await start();
+    modelSays = 'Total ₹286. Say yes to order.';
+    const r = await say(u, 'total?', conv, PREVIEW);
+    await say(u, 'hello', conv);
+    expect(prompt).toContain('Total ₹286. Say yes to order.');
+    expect(prompt).not.toContain('Allergies and diet applied to this order');
+    const { rows } = await h.pool.query(
+      `SELECT content::text AS t FROM messages WHERE conversation_id = $1 AND role = 'assistant' AND jsonb_typeof(content) = 'array'`,
+      [conv],
+    );
+    expect(rows.some((x) => x.t.includes(r.card.safety))).toBe(true);
+    expect((await history(u, conv)).some((m) => m.text?.endsWith(r.card.safety))).toBe(true);
+  });
+
+  it('allergies really on the profile: the server says so, once', async () => {
+    const { u, conv } = await start({ allergens: ['egg'] });
+    modelSays = 'Total ₹286. Your egg allergy is saved on your profile. Say yes to order.';
+    const r = await say(u, 'total?', conv, PREVIEW);
+    expect(r.reply).toBe(`Total ₹286. Say yes to order.\n\n${r.card.safety}`);
+    expect(r.card.safety).toMatch(/egg[^;]*\(saved on your profile\)/);
+  });
+
+  it('a total in the same sentence as the claim survives, from the preview itself', async () => {
+    const { u, conv } = await start();
+    const { total_inr } = (await say(u, 'total?', conv, PREVIEW)).card;
+    modelSays = `Your total is ₹${total_inr} with the peanut allergy saved on your profile.`;
+    const r = await say(u, 'I am allergic to peanuts', conv, PREVIEW);
+    expect(r.reply).not.toMatch(/peanut allergy saved/);
+    expect(r.reply).toMatch(new RegExp(`Total: ₹${r.card.total_inr}\\b`));
+  });
+
+  it('nothing left: the usual words', async () => {
+    const { u, conv } = await start();
+    modelSays = 'Your peanut allergy is now saved to your profile.';
+    const p = await say(u, 'I am allergic to peanuts', conv, PREVIEW);
+    expect(p.reply).toMatch(/^Here is your order preview\./);
+    modelSays = 'Your diet comes from your profile.';
+    const none = await say(u, 'and now?', conv);
+    expect(none.reply).toMatch(/^I could not finish your request, and no order was placed\./);
+  });
+
+  it('an open allergy question stays open, and its answer is still read', async () => {
+    const { u, conv } = await start();
+    modelSays = 'Your diet is saved on your profile. Say yes to order.';
+    await say(u, 'total?', conv, PREVIEW);
+    expect((await say(u, 'I have an allergy', conv)).reply).toMatch(WHICH);
+    const held = await say(u, 'yes', conv, PLACE);
+    expect(held.reply).toMatch(WHICH);
+    expect(await orders(u)).toBe(0);
+    const r = await say(u, 'peanuts', conv, PREVIEW);
+    expect(r.card.safety).toMatch(/nothing with peanut \(from this chat\)/);
+  });
+
+  it('an open limit question stays open, and its answer is still read', async () => {
+    const { u, conv } = await start();
+    modelSays = 'Your diet is saved on your profile. Say yes to order.';
+    await say(u, 'total?', conv, PREVIEW);
+    const q = await say(u, 'keep it around 450', conv);
+    expect(q.reply).toMatch(/\?/);
+    expect(q.tools).toHaveLength(0);
+    const held = await say(u, 'yes', conv, PLACE);
+    expect(held.reply).toBe(q.reply);
+    expect(await orders(u)).toBe(0);
+    const r = await say(u, '450', conv, PREVIEW);
+    expect(r.card.effective_cap_inr).toBe(450);
   });
 });

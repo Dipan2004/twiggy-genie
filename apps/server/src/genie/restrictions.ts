@@ -553,6 +553,51 @@ export function safetyText(
   return `${checked} ${found}`;
 }
 
+const SAFETY_LINE =
+  /^[^a-z\n]*(?:allergies and diet applied to this order|no allergies or diet are applied to this order)\b/i;
+/** A stored reply as the model may see it: `safetyText` ends the reply, and a model that sees it there copies it, with mistakes. */
+export const withoutSafetyLines = (text: string): string =>
+  text
+    .split('\n')
+    .filter((l) => !SAFETY_LINE.test(l))
+    .join('\n')
+    .trim();
+
+const PROFILE_CLAIM = new RegExp(
+  [
+    '\\b(?:saved|stored|added|recorded)\\b.*\\b(?:profile|account)\\b',
+    '\\b(?:profile|account)\\b.*\\b(?:saved|stored|recorded)\\b',
+    '\\b(?:on|in|from|per|to|by|with) (?:your|the|my) (?:saved )?(?:profile|account)\\b',
+    '\\b(?:your|the) (?:profile|account) (?:says|has|shows|lists|includes)\\b',
+    '\\bsaved (?:\\w+ ){0,3}(?:allerg|diet)',
+  ].join('|'),
+  'i',
+);
+/** "Not saved", "nothing is saved", "you can change it on your profile": no claim that something is there. */
+const NO_CLAIM =
+  /(?:\bnot|\bnever|n['’]t) (?:\w+ ){0,2}(?:saved|stored|added|on|in|from)\b|\bnothing (?:is|was|has been)\b|\bno (?:allerg|diet)[^,(]*\b(?:saved|on|in)\b|\b(?:save|add|change|update|edit|remove|set) (?:(?!saved|stored).)*\b(?:profile|account)\b/i;
+const ABOUT_FOOD = /allerg|\bdiet|\bveg|\bjain\b|eggetarian|restriction/i;
+const ABOUT_OTHER = /budget|limit|address|\bcity\b/i;
+/**
+ * The model's own words without the sentences that belong to the server: a copy of `safetyText`, and any claim that an allergy or
+ * a diet is saved on, or comes from, the profile. Questions stay. ponytail: a word list, so a claim in other words gets through.
+ */
+export function withoutProfileClaims(text: string): string {
+  const goes = (s: string) =>
+    SAFETY_LINE.test(s) ||
+    (PROFILE_CLAIM.test(s) &&
+      !NO_CLAIM.test(s) &&
+      !/\?\W*$/.test(s) &&
+      (ABOUT_FOOD.test(s) || !ABOUT_OTHER.test(s)));
+  const lines = text.split('\n').flatMap((line) => {
+    const all = line.split(/(?<=[.!?]) +/);
+    const kept = all.filter((s) => !goes(s));
+    return kept.length === all.length ? [line] : kept.length ? [kept.join(' ')] : [];
+  });
+  const left = lines.join('\n');
+  return left === text ? text : left.trim();
+}
+
 /** Asked when somebody speaks of an allergy and no food was understood. Nothing is previewed or ordered until it is answered. */
 export const allergyQuestion =
   'Which food are you allergic to? I will not place an order until I know. Name the food, or say "no food allergy".';

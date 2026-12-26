@@ -30,7 +30,7 @@ import {
   type Pool,
   type Tx,
 } from '@twiggy/db';
-import type { Diet } from '@twiggy/core';
+import { formatInr, type Diet } from '@twiggy/core';
 import type { Llm } from '@twiggy/llm';
 import type { ModelMessage } from 'ai';
 import { Hono } from 'hono';
@@ -46,6 +46,7 @@ import {
   runAgentTurn,
   runCartAction,
   systemPrompt,
+  unfinishedText,
   withReply,
   type TraceEntry,
   type TurnResult,
@@ -76,7 +77,9 @@ import {
   safetyText,
   saveQuestion,
   whichQuestion,
+  withoutProfileClaims,
   withoutRemoved,
+  withoutSafetyLines,
 } from '../genie/restrictions.js';
 import { HttpError, parse, readJson } from '../http.js';
 import { cookieAuth, originCheck, type Env } from '../middleware/auth.js';
@@ -151,7 +154,14 @@ async function finalReply(
   turn: TurnResult,
   note: string | undefined,
 ): Promise<string> {
-  let text = turn.text;
+  let text = withoutProfileClaims(turn.text);
+  const total = turn.previews.at(-1)?.total_inr;
+  const hasTotal = (t: string) => t.replace(/,/g, '').includes(String(total));
+  // the total stood in a sentence that was taken out
+  if (typeof total === 'number' && hasTotal(turn.text) && !hasTotal(text))
+    text = `${text || 'Here is your order preview.'}\nTotal: ${formatInr(total)}.`;
+  else if (!text && !turn.previews.length)
+    text = !turn.orders.length ? unfinishedText(turn.trace) : turn.text && 'Your order is placed.'; // its claim was all it said
   if (!turn.interrupted) {
     const { cart } = await viewCart(pool, userId);
     const over = overLimitText(cart, (await loadProfile(pool, userId)).budget_inr);
@@ -168,6 +178,17 @@ async function finalReply(
   }
   return [note, text].filter(Boolean).join('\n\n');
 }
+
+/** The server's line about applied allergies is in the stored reply, but it is not the model's: the model does not see it there. */
+const forModel = (m: ModelMessage): ModelMessage =>
+  m.role === 'assistant' && typeof m.content !== 'string'
+    ? {
+        ...m,
+        content: m.content.map((p) =>
+          p.type === 'text' ? { ...p, text: withoutSafetyLines(p.text) } : p,
+        ),
+      }
+    : m;
 
 /** Did the last answer, everything after the person's last message, say that the cart is over the limit? */
 const saidOverLimit = (history: ModelMessage[]): boolean =>
@@ -422,7 +443,7 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
             cartChanged: async () => void (await invalidateApprovals(tx, convId)),
           },
           system: systemPrompt({ spicyMin: config.spicyMin, restrictions: chat.described }),
-          history,
+          history: history.map(forModel),
           userText,
           turnKey,
           deadlineMs: config.genieTurnTimeoutMs,
@@ -510,8 +531,7 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         failed,
         reply: [
           none,
-          reply ||
-            (order ? 'Your order is placed.' : card ? 'Here is your order preview.' : 'Done.'),
+          reply || (order ? 'Your order is placed.' : 'Here is your order preview.'),
           chat.question,
         ]
           .filter(Boolean)

@@ -3,6 +3,7 @@
  * with the user's own agent token. Only the LLM is scripted: a model that behaves like a good agent, and models that behave
  * like a hostile or gullible one. No network, no provider key. P0-44 .. P0-49.
  */
+import { randomUUID } from 'node:crypto';
 import { createLlm } from '@twiggy/llm';
 import { APICallError } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -174,6 +175,75 @@ async function toPreview(x: Harness, u: U, dish: string) {
   expect(p.status).toBe(200);
   return { conv: a.json.conversation_id as string, card: p.json.card };
 }
+
+describe('the model stops without a word', () => {
+  it('all steps used up after adding to the cart: not finished, no order, the cart was changed', async () => {
+    const u = await person(h);
+    const dish = await dishOf(h, `r.city = 'Bengaluru'`);
+    script = (c) =>
+      c.step === 0
+        ? { tool: 'add_to_cart', args: { dish_id: dish } }
+        : { tool: 'view_cart', args: {} };
+    const r = await say(h, u, 'dinner please');
+    expect(r.status, r.text).toBe(200);
+    expect(r.json.trace).toHaveLength(8);
+    expect(r.json.reply).not.toMatch(/done/i);
+    expect(r.json.reply).toMatch(/could not finish.*no order was placed.*cart was changed/s);
+    expect(await orders(h, u)).toBe(0);
+    // the page reads the conversation again later, and the model reads it on the next turn
+    expect(
+      JSON.stringify(
+        await q(h, 'SELECT content FROM messages WHERE conversation_id = $1', [
+          r.json.conversation_id,
+        ]),
+      ),
+    ).toContain('could not finish');
+  });
+  it('after a search only: says nothing about the cart', async () => {
+    const u = await person(h);
+    script = thenSay('search_restaurants', () => ({}), '');
+    const r = await say(h, u, 'dinner please');
+    expect(r.json.reply).toMatch(/could not finish.*no order was placed/s);
+    expect(r.json.reply).not.toMatch(/cart/);
+  });
+  it('with a stated limit: the note about the limit does not hide it', async () => {
+    const u = await person(h);
+    script = thenSay('search_restaurants', () => ({}), '');
+    const r = await say(h, u, 'dinner under 300');
+    expect(r.json.reply).toMatch(/could not finish/);
+  });
+  it('after a cancellation: "cancelled" only if it worked in this turn', async () => {
+    const u = await person(h);
+    script = thenSay('cancel_order', () => ({ order_id: randomUUID() }), '');
+    const failed = await say(h, u, 'cancel my order');
+    expect(failed.json.trace).toMatchObject([{ tool: 'cancel_order', ok: false }]);
+    expect(failed.json.reply).toMatch(/could not finish/);
+    expect(failed.json.reply).not.toMatch(/cancelled/);
+
+    const { conv, card } = await toPreview(h, u, await dishOf(h, `r.city = 'Bengaluru'`));
+    script = (c) =>
+      c.step === 0
+        ? { tool: 'place_order', args: { confirmation_id: c.confirmation } }
+        : { text: 'Placed.' };
+    const placed = await say(h, u, 'yes', conv, { preview_id: card.preview_id });
+    expect(placed.json.order).toBeTruthy();
+    script = thenSay('cancel_order', () => ({ order_id: placed.json.order.order_id }), '');
+    const worked = await say(h, u, 'cancel my order', conv);
+    expect(worked.json.trace).toMatchObject([{ tool: 'cancel_order', ok: true }]);
+    expect(worked.json.reply).toBe('Your order is cancelled.');
+    // the next turn without a word: that cancellation is not of this turn
+    script = thenSay('search_restaurants', () => ({}), '');
+    expect((await say(h, u, 'dinner please', conv)).json.reply).toMatch(/could not finish/);
+  });
+  it('after a preview: the preview speaks, as before', async () => {
+    const u = await person(h);
+    const { conv } = await toPreview(h, u, await dishOf(h, `r.city = 'Bengaluru'`));
+    script = thenSay('preview_order', () => ({}), '');
+    const r = await say(h, u, 'the total again', conv);
+    expect(r.json.card).toBeTruthy();
+    expect(r.json.reply).toMatch(/^Here is your order preview\./);
+  });
+});
 
 it('T17 "swap the paneer for something less spicy": a milder dish, the old one gone, a new preview', async () => {
   const u = await person(h);
