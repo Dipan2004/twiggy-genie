@@ -56,7 +56,10 @@ const WORDS: readonly (readonly [readonly string[], string])[] = [
     ['dairy'],
     'milk doodh dudh lactose lactose_intolerant lactose_intolerance casein whey dairy_products milk_products cheese paneer butter ghee curd dahi yogurt yoghurt cream malai',
   ],
-  [['gluten'], 'wheat wheat_flour maida atta sooji suji rava semolina barley rye celiac coeliac'],
+  [
+    ['gluten'],
+    'wheat gehu gehun genhu wheat_flour maida atta sooji suji rava semolina barley rye celiac coeliac',
+  ],
   [
     ['soy'],
     'soya soy_bean soy_beans soybean soybeans soya_bean soya_beans soyabean soyabeans soy_sauce tofu',
@@ -64,9 +67,9 @@ const WORDS: readonly (readonly [readonly string[], string])[] = [
   [['egg'], 'eggs anda ande egg_white egg_whites egg_yolk egg_yolks'],
   [
     ['shellfish'],
-    'shell_fish shrimp shrimps prawn prawns jhinga crab crabs lobster lobsters crustacean crustaceans',
+    'shell_fish shrimp shrimps prawn prawns jhinga jhinge jheenga crab crabs lobster lobsters crustacean crustaceans',
   ],
-  [['fish'], 'machli machhli'],
+  [['fish'], 'machli machhli machhi macchi machchi'],
   [['fish', 'shellfish'], 'seafood sea_food'],
 ];
 /** a Map, so that "constructor" or "__proto__" finds nothing */

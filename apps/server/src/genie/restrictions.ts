@@ -115,15 +115,16 @@ function listBefore(t: readonly string[], any: boolean): string[] {
     if (!n) break;
     foods.push(t.slice(end - n, end).join(' '));
     end -= n;
-    if (end === 0 || !JOIN.has(t[end - 1]!)) break;
+    if (end === 0) break;
+    if (!JOIN.has(t[end - 1]!) && !foodAt([t[end - 1]!], 0)) break; // "maas machli nahi khata"
     while (end > 0 && JOIN.has(t[end - 1]!)) end--;
   }
   return foods;
 }
 
-const ALLERG = '[ae]l+(?:[ea]?rg|[ea]gr|g[ea]r)'; // and its misspellings
+const ALLERG = '[ae]l+(?:[ea]?r[gj]|[ea]gr|g[ea]r)'; // and its misspellings
 const ALLERGIC = `${ALLERG}(?:i?ck?|ik|etic)`;
-const ALLERGY = `${ALLERG}(?:y|ies?|i|ens?)`;
+const ALLERGY = `${ALLERG}(?:e?y|ies?|i|ens?)`;
 const NEG =
   "(?:can'?t|cannot|can not|mustn'?t|must not|shouldn'?t|should not|don'?t|do not|doesn'?t|does not|won'?t|will not|never|not (?:allowed |supposed |able )?to|unable to)";
 const EATS =
@@ -161,10 +162,12 @@ const HARM =
  */
 const ALARM = new RegExp(
   [
-    `\\b(?:(?!${ALLERG})[ae]l+(?=\\p{L}*r)\\p{L}{0,2}g\\p{L}*|anaphyla\\p{L}*|epi[- ]?pens?|hives|rash(?:es)?|swell\\p{L}*|swollen|itch\\p{L}*|react(?:s|ed|ions?)?|chok(?:e|es|ed|ing)|breath\\p{L}*|faint(?:s|ed|ing)?|intoleran\\p{L}*)\\b`,
-    '(?:=|\\bmeans?|\\bmatlab) ?(?:the )?hospital\\b|\\bhospital (?:for (?:me|him|her|us)|jaa?na|chal[aei]|pahu\\p{L}*)\\b|\\b(?:end(?:s|ed)? up|land(?:s|ed)?|went|goes?|rushed|admitted|hospitali[sz]ed)\\b.{0,20}\\bhospital',
+    `\\b(?:(?!${ALLERGIC}|${ALLERGY})[ae]l+(?=\\p{L}*r)\\p{L}{0,2}[gj]\\p{L}*|anaphyla\\p{L}*|epi[- ]?pens?|hives|rash(?:es)?|swell\\p{L}*|swollen|itch\\p{L}*|react(?:s|ed|ions?)?|chok(?:e|es|ed|ing)|breath\\p{L}*|faint(?:s|ed|ing)?|intoleran\\p{L}*|allergens? (?:for|to) (?:me|my|us|him|her)|admitted|hospitali[sz]ed|injections?|adrenalin\\p{L}*|epinephrine|antihistamines?)\\b`,
+    // the doctor's orders
+    '\\b(?:doc|doctor|dr) (?:ne|has|had|says?|said|told|tells|advis\\p{L}*|ask(?:s|ed)|warn(?:s|ed)|forb\\p{L}*|stopped|banned)\\b|\\bband kar\\p{L}*',
+    '(?:=|\\bmeans?|\\bmatlab) ?(?:the )?hospital\\b|\\bhospital (?:for (?:me|him|her|us)|(?:le )?(?:jaa?n[aei]|ga[yi]\\p{L}*|chal[aei]|p[ao]hu\\p{L}*))\\b|\\b(?:end(?:s|ed)? up|land(?:s|ed)?|went|goes?|rushed)\\b.{0,20}\\bhospital',
     // Hinglish: breath, swelling, itching, vomiting, trouble, "does not suit", "cannot digest", "is forbidden"
-    '\\b(?:saa?ns|soo?j\\p{L}*|khujli|khujali|ulti(?:yaa?n?)?|dikkat|takl[ie]+f|daane|bimaa?r|beemaa?r|parhez|pareshani|(?:suit|hazam|hajam|pacht[aei]) (?:nahi|nahin|nhi|na)|(?:nahi|nahin|nhi) (?:suit|pacht[aei])|mana (?:hai|h|kiya))\\b',
+    '\\b(?:saa?ns|soo?j\\p{L}*|khujli|khujali|ulti(?:yaa?n?)?|dikkat|takl[ie]+f|daane|bimaa?r|beemaa?r|parhez|pareshani|(?:problem|issue) (?:ho\\p{L}*|hai|h|aa?t[aei])|(?:suit|hazam|hajam|pacht[aei]) (?:nahi|nahin|nhi|na)|(?:nahi|nahin|nhi) (?:suit|pacht[aei])|mana (?:hai|h|kiya))\\b',
   ].join('|'),
   'u',
 );
@@ -178,7 +181,7 @@ const BEFORE_KNOWN = new RegExp(
   'g',
 );
 const ALLERGIC_TO_WHAT = new RegExp(
-  `(?<!\\b(?:not|never|longer|dust|pollen|pet|cat|dog|drug|medicine|latex|seasonal|skin) |n't )\\b(?:${ALLERGIC}|${ALLERG}(?:y|ies)|intoleran(?:t|ce)|anaphyla\\w*|epi[- ]?pens?)\\b`,
+  `(?<!\\b(?:not|never|longer|dust|pollen|pet|cat|dog|drug|medicine|latex|seasonal|skin) |n't )\\b(?:${ALLERGIC}|${ALLERG}(?:e?y|ies?|i)|intoleran(?:t|ce)|anaphyla\\w*|epi[- ]?pens?)\\b`,
 );
 /** a question about one dish ("is this nut free?") restricts nothing; "is this safe for my nut allergy?" does */
 const ABOUT_A_DISH =
@@ -233,6 +236,7 @@ const plain = (s: string): string =>
   s
     .normalize('NFC')
     .toLowerCase()
+    .replace(/\p{L}*allergicto(?=\p{L})/gu, 'allergic to ')
     .replace(EMOJI, (e) => ` ${EMOJI_FOOD[e]} `)
     .replace(new RegExp(`(?<=${ALLERGIC}) 2 `, 'g'), ' to ')
     .replace(/[’‘`]/g, "'")
@@ -322,7 +326,8 @@ function withoutDenials(s: string, denied: string[], add: (r: Restrictions) => v
       ? tail.replace(/^but (?:(?:only|also|just|am|i'm|i am|is|allergic) )*to /, 'allergic to ')
       : tail
           .replace(/^(?:except|other than|apart from|besides)(?: for| to)? /, 'allergic to ')
-          .replace(/^but (?:only )?/, 'allergy is ');
+          .replace(/^(?:but )?(?:only|just) to /, 'allergic to ')
+          .replace(/^(?:but (?:only )?|(?:only|just) )/, 'allergy is ');
     s = `${s.slice(0, hit.index)}, ${tail}`;
     from = 0;
   }
@@ -352,6 +357,9 @@ export function readRestrictions(message: string): Restrictions & { denied: stri
     if (/\bco?eliac\b/.test(s)) add({ allergens: ['gluten'] });
     if (ALLERGIC_TO_WHAT.test(s)) {
       vague = true;
+      // "I said egg allergy, add milk to that too"
+      for (const m of s.matchAll(/\b(?:add|include) (.{1,60}?) to (?:that|it|them|the list|my)\b/g))
+        add(foodsOf(listAfter(tokens(m[1]!), false).foods));
       // "mummy ko machli se allergy hai aur papa ko ande se"
       for (const m of s.matchAll(/ se(?=$|,| (?:aur|and|bhi)\b)/g))
         add(foodsOf(listBefore(left(m), true)));
@@ -421,7 +429,9 @@ const REQUEST =
  */
 export function asAnswer(text: string): string {
   if (readRestrictions(text).denied.length) return text;
-  const said = plain(text).trim();
+  const said = plain(text)
+    .trim()
+    .replace(/^(?:(?:i think|i guess|maybe|probably|yes|yeah)[ ,]+)*(?:it|that)(?:'s| is) /, '');
   if (NOT_ONE.test(said)) return text;
   const clauses = said.split(/[,.;!?\n]+|\bbut\b/);
   const until = clauses.findIndex((c) => REQUEST.test(c));
