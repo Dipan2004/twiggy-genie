@@ -233,6 +233,17 @@ const UNTRUSTED_SEARCH = [
 ];
 const UNTRUSTED_MENU = ['restaurant.name', 'restaurant.description', 'dishes[].name'];
 
+/** Common spellings the dataset does not use, for the search words only (A98). Allergens and diets have their own lists. */
+const SPELLINGS: [RegExp, string][] = [
+  [/\b(?:biriyani|briyani|biriani)s?\b/gi, 'biryani'],
+  [/\bpanner\b/gi, 'paneer'],
+  [/\bdosais?\b/gi, 'dosa'],
+];
+const spelled = (text: string | undefined): string | null =>
+  text === undefined
+    ? null
+    : SPELLINGS.reduce((t, [wrong, right]) => t.replace(wrong, right), text);
+
 /** The SQL filters of a search: $1-$4 on the restaurant, $5 the one city to read (null = all), $6-$10 on the dish. */
 const RESTAURANT_MATCHES = `($1::boolean = false OR r.is_open = true)
         AND ($2::numeric IS NULL OR r.rating >= $2)
@@ -273,6 +284,17 @@ async function decideOtherCities(
   );
 }
 
+/** The other cities that sell a dish of this name, or none if the caller's own city has it too, even at a closed restaurant. */
+async function onlyElsewhere(pool: Pool, city: string, dish: string): Promise<string[]> {
+  const { rows } = await pool.query<{ city: string; own: boolean }>(
+    `SELECT DISTINCT r.city, lower(btrim(r.city)) = lower(btrim($1)) AS own
+       FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id
+      WHERE position(lower($2) in lower(d.name)) > 0 ORDER BY r.city`,
+    [city, dish],
+  );
+  return rows.some((r) => r.own) ? [] : rows.map((r) => r.city);
+}
+
 export async function searchRestaurants(
   { pool, eta: etaCfg }: CatalogDeps,
   userId: string,
@@ -300,13 +322,13 @@ export async function searchRestaurants(
   const filters = [
     input.open_only,
     input.min_rating ?? null,
-    input.cuisine ?? null,
-    input.query ?? null,
+    spelled(input.cuisine),
+    spelled(input.query),
     home,
     input.veg_only ?? null,
     input.max_dish_price_inr ?? null,
     input.spice_min ?? null,
-    input.dish_query ?? null,
+    spelled(input.dish_query),
     input.spice_max ?? null,
   ];
   const rs = await pool.query<RestaurantRow>(
@@ -415,6 +437,12 @@ export async function searchRestaurants(
 
   hidden.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const h = hiddenSummary(hidden.map((x) => x.decision));
+  const { city } = caller.profile;
+  const dish = spelled(input.dish_query);
+  const elsewhere =
+    city && dish && !found.some((r) => r.eligible) ? await onlyElsewhere(pool, city, dish) : [];
+  if (elsewhere.length)
+    h.text += ` No restaurant in ${city} has this dish. It is only sold in: ${elsewhere.join(', ')}. It cannot be delivered from there.`;
   return {
     restaurants: page,
     total_matching_restaurants: found.length,

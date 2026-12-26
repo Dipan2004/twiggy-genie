@@ -58,7 +58,7 @@ import {
   limitQuestion,
   readApproval,
 } from '../genie/intent.js';
-import { hearLimit, limitStillOpen, OFFERS, overLimitText } from '../genie/limit.js';
+import { hearLimit, limitStillOpen, OFFERS, OVER_LIMIT, overLimitText } from '../genie/limit.js';
 import {
   allergyQuestion,
   answersAllergy,
@@ -166,6 +166,18 @@ async function finalReply(
   }
   return [note, text].filter(Boolean).join('\n\n');
 }
+
+/** Did the last answer, everything after the person's last message, say that the cart is over the limit? */
+const saidOverLimit = (history: ModelMessage[]): boolean =>
+  history
+    .slice(history.findLastIndex((m) => m.role === 'user') + 1)
+    .some(
+      (m) =>
+        m.role === 'assistant' &&
+        (typeof m.content === 'string'
+          ? OVER_LIMIT.test(m.content)
+          : m.content.some((p) => p.type === 'text' && OVER_LIMIT.test(p.text))),
+    );
 
 /** The answer this message already got, or null if its turn never finished. The same id for another request is refused. */
 async function savedReply(
@@ -354,7 +366,7 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
       const limit =
         asking && allergyAnswered && !said.now.allergens.length
           ? { kind: 'unclear' as const, question: limitQuestion }
-          : await hearLimit(pool, userId, userText, asking);
+          : await hearLimit(pool, userId, userText, asking, saidOverLimit(history));
       const { profile } = await loadProfile(tx, userId);
       if (
         said.allergyOpen ? !allergyAnswered : namesNoFood(userText, profile.allergens.length > 0)

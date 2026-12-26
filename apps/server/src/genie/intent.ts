@@ -186,23 +186,29 @@ const rupees = (s: string, suffix?: string): number | null => {
   return n >= 1 && n <= MAX_INR ? n : null;
 };
 
+/** The whole message is an amount: "800", "₹800", "ok 800". */
+const onlyAmount = (t: string): number | null => {
+  const [, digits = '', suffix] =
+    /^([\d.,]+)\s?([a-z]+)?$/.exec(ANSWER.exec(t.trim())?.[1]?.trim() ?? '') ?? [];
+  return rupees(digits, suffix);
+};
+
 /**
  * The total spending limit a message states. Closed and cautious: a stated limit that cannot be read exactly (approximate,
  * per person, a range, two amounts) is `unclear` and the server asks; a number with no sign of being a limit is ignored,
  * and so is what a dish costs.
  * `dishes`: the lower-case dish names of the catalogue; an amount right after one of them is its price.
  * `limited`: the order already has a limit. `asked`: the server's last question was `limitQuestion`.
+ * `over`: the server has just said that the cart is above the limit. Then an amount alone is the new one, unless it can be a quantity.
  */
 export function parseLimit(
   message: string,
-  ctx: { limited?: boolean; asked?: boolean; dishes?: readonly string[] } = {},
+  ctx: { limited?: boolean; asked?: boolean; over?: boolean; dishes?: readonly string[] } = {},
 ): StatedLimit {
   const t = message.toLowerCase().replace(/[’‘]/g, "'");
-  if (ctx.asked) {
-    const [, digits = '', suffix] =
-      /^([\d.,]+)\s?([a-z]+)?$/.exec(ANSWER.exec(t.trim())?.[1]?.trim() ?? '') ?? [];
-    const n = rupees(digits, suffix);
-    if (n) return { kind: 'clear', inr: n };
+  if (ctx.asked || ctx.over) {
+    const n = onlyAmount(t);
+    if (n && (ctx.asked || n > MAX_QTY)) return { kind: 'clear', inr: n };
   }
   const clear = new Set<number>();
   const loose = new Set<number>(); // money with no sign of being a limit; matters only next to a clear one

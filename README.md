@@ -163,6 +163,9 @@ These rules hold for every client: allergens and diet are checked by the server,
 - Doubt blocks. "Allergic to eggs, biryani please" also blocks biryani, and an allergen the dataset does not cover, such as macadamia, blocks every dish.
 - No Hindi speaker has checked the Hinglish phrases. A plain "haan" never places an order; "yes" or the Approve button does.
 
+**Spending limits**
+- Right after Genie says your cart is over your limit, an amount alone ("800") becomes the new limit. The server recognises that sentence by its words, so if the model writes a similar one by itself, the next amount alone is also taken as the limit. Nothing is ordered by this.
+
 **Load and hosting**
 - One server process answers two chat messages at a time. Eight more wait up to 10 seconds, then people are told it is busy. One person can have two messages in work at once.
 - There is no per-user limit on the rate of MCP calls, and made-up tokens of the right shape still take a place in the `/mcp` queue before they are refused.

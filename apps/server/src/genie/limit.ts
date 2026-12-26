@@ -28,6 +28,7 @@ export type HeardLimit =
  * Read a spending limit from the human's own message and, if it is clear, put it on their open cart (A73). Runs BEFORE the
  * model and in its own short transaction, so no cart lock is held while the model thinks. A failure is thrown, never swallowed:
  * a turn must not go on as if the limit were set.
+ * `over`: the last answer said that the cart is over the limit (OVER_LIMIT).
  * `asked`: the limit question is still open. Then only a clear answer goes on; anything else is `unclear` and is asked again.
  */
 export async function hearLimit(
@@ -35,6 +36,7 @@ export async function hearLimit(
   userId: string,
   text: string,
   asked: boolean,
+  over = false,
 ): Promise<HeardLimit> {
   const { rows } = await pool.query<{ limited: boolean; budget_inr: number | null }>(
     `SELECT u.budget_inr, c.order_cap_inr IS NOT NULL AS limited
@@ -42,7 +44,7 @@ export async function hearLimit(
     [userId],
   );
   const { limited, budget_inr } = rows[0]!;
-  const limit = parseLimit(text, { limited, asked, dishes: await dishNames(pool) });
+  const limit = parseLimit(text, { limited, asked, over, dishes: await dishNames(pool) });
   if (limit.kind === 'clear') {
     await setStatedLimit(pool, userId, limit.inr, asked);
     return { kind: 'clear' };
@@ -81,6 +83,9 @@ export function overLimitText(cart: CartView, profileBudget: number | null): str
       : '';
   return `${over} To keep everything, tell me a higher limit for this order, for example "make it ${formatInr(total)}".${ack} Or ask me to remove something.`;
 }
+/** Recognises `overLimitText` in a reply. It sets nothing by itself: only an amount in the person's own next message does. */
+export const OVER_LIMIT =
+  /That is ₹[\d,]+ over (?:the ₹[\d,]+ budget on your profile|your ₹[\d,]+ limit for this order), so it cannot be ordered/;
 /** Words that could be read as an offer to order it all the same. */
 export const OFFERS =
   /over[\s-]?budget|anyway|proceed|go ahead|confirm|approv|place (?:it|the order)/i;
