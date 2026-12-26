@@ -560,13 +560,40 @@ const NO_FOOD_ALLERGY = new RegExp(
   `^(?:(?:no|sorry|actually|oh)[ ,]+)*(?:none|nothing|kuch nahi|koi nahi|(?:i )?(?:don'?t|do not) have any|(?:none |nothing )?not that i(?: know of|(?:'m| am) aware of)|(?:none|nothing) that i know of|(?:i(?:'m| am) )?not allergic(?: to (?:anything|any foods?))?|(?:i (?:can )?eat (?:everything|anything) and )?(?:i )?(?:have )?(?:no|(?:don'?t|do not) have(?: any| an| a)?|koi)(?: known)?(?: food)? ${ALLERGY}(?: nahi(?: hai)?)?)(?: at all| for me| thanks| thank you| please)*$`,
 );
 /**
- * What may follow "I don't have any" for it to stay the answer: nothing, or one plain request ("order it"). Anything else may speak
- * of somebody who does have one ("Rahul does", "ask my son"), so the question stays open.
+ * Words of an ordinary order, and nothing else. What is said next to "my allergies" or after "I don't have any" is let pass only if
+ * it is made of these; any other word may be somebody or something with an allergy ("hubby is sensitive", "a new one"), so Genie asks.
+ * Not in the list on purpose: people, names, "too", "also", "another", "more", "new", "saved", "not", "have", "do".
  */
-const THEN_ORDER =
-  /^(?:(?:and|so|then|now|just|please|pls|ok|okay|thanks|thank you|you can|go ahead)\b[ ,.!]*)*(?:(?:order|show|find|search|add|get|give|bring|send|suggest|recommend|place|make|continue|proceed|choose|pick|surprise|you choose|you decide|i want|i need|i'd like|i'll have|what|which)\b[^.,;!?\n]*(?:[ ,]+(?:please|pls|thanks|thank you))*)?[.!? ]*$/;
-const SOMEBODY =
-  /\b(?:he|she|they|him|her|them|his|their|we|us|my|our|mere|meri|one of|who|has|does|is|are|though|but|except|however|par|lekin|magar|ko|son|daughter|wife|husband|kids?|child(?:ren)?|mom|mother|dad|father|friends?|guests?|careful|react\p{L}*|sick|liye|without|can eat|ask(?:ing)?|after|for (?!me\b|dinner\b|lunch\b|breakfast\b|tonight\b|today\b|now\b))\b|allerg/u;
+const ORDINARY = words(
+  "that my me i i'm i'd i'll am a an the and or but with within for from in at to on by it it's is be will would can could should you your please pls plz thanks thank hi hello hey ok okay yes yeah just only then so now if as well sure make making let's let get give show find search order ordering add bring send suggest recommend choose pick place want need like love having eat eating keep mind go ahead continue proceed decide what what's which whatever anything something everything any all fine good great nice best better popular rated tasty healthy fresh light heavy spicy mild hot cold sweet cheap cheaper cheapest quick quickly fast soon dinner lunch breakfast brunch snack snacks meal food dish dishes item items option options restaurant restaurants places menu cart order's total time today tonight evening morning afternoon hungry two three four five six plate plates portion portions piece pieces serving servings under below around about upto up than less max maximum budget of rs inr rupees minutes mins minute main course starter starters dessert desserts side drink drinks open near nearby delivered deliver delivery arrives arrive indian chinese north south street mughlai diet dietary veg vegetarian nonveg non-veg vegan jain eggetarian careful safe safely according this these know already check fit fits match matches suit suits respect respects filling surprise try kuch dikhao dikha chahiye karo mangwao bhejo khana khane acha accha jaldi bilkul sirf",
+);
+const FOODS = words(
+  'aloo bhaji bhature bhel biryani biryanis biriyani briyani bowl brownie butter chaat chettinad chicken chikki chilli chocolate chole chai coastal coffee combo curry curries custard dabeli dal darbar dosa dosas dragon dum fried fruit fry green grill grilled gulab hakka hyderabadi idli idlis jamun jeera josh junction kadai kathi khichdi kitchen kung large lemon makhani manchurian masala medu mutton mysore naan naans noodles pani panner paneer pao paratha parathas pav pizza puri quinoa raita rasmalai rava regular rice rogan roll rolls roti rotis salad sambar schezwan special spice sprouts tadka thali tiffin tikka upma vada veggie',
+);
+const SOME = '(?:\\d+|two|three|four|five|six)';
+/** Phrases with a word that is not harmless alone. "That" stands for the person's own allergies. */
+const PHRASES = new RegExp(
+  [
+    `\\b(?:for )?${SOME} (?:people|persons?)(?= ?(?:$|[,.;:!?]))|\\bfor one person\\b`,
+    '\\b(?:another|more|new) (?=(?:restaurant|dish|option|place)(?:s|es)?\\b)',
+    '\\bnot (?:too |very |so )?(?:spicy|hot|sweet|heavy|fried|expensive|costly)\\b',
+    "\\b(?:won't|don't|doesn't|do not|does not|not|goes|nothing that goes|nothing) that\\b|\\bnothing(?= that that\\b)",
+    "\\b(?:do you|can i|could i|i'll|to|let me) have\\b|\\bhave a budget\\b|\\bdoes this(?= that\\b)|\\b(?:dikha|de) do\\b|\\bkuch bhi\\b",
+    '\\bthat into account\\b|\\bgood here\\b|\\breally(?= hungry\\b)|\\bas long as\\b|\\bspice house\\b',
+    '\\bignore(?: the)? that ?, it is out of date\\b',
+    // "suggest one", "one biryani"; not "one of us" or "there is one"
+    '\\b(?:suggest|recommend|pick|choose|find|show|get|give|order)(?: me)? one\\b',
+  ].join('|'),
+  'g',
+);
+const ordinary = (s: string): boolean =>
+  tokens(
+    s
+      .replace(/₹/g, ' ')
+      .replace(/ {2,}/g, ' ')
+      .replace(PHRASES, ' ')
+      .replace(/\bone (?=(\p{L}+))/gu, (one, next: string) => (FOODS.has(next) ? '1 ' : one)),
+  ).every((w) => /^(?:\d+|[,&/:()])$/.test(w) || ORDINARY.has(w) || FOODS.has(w));
 const saysNoFoodAllergy = (text: string): boolean => {
   const said = text
     .toLowerCase()
@@ -577,12 +604,7 @@ const saysNoFoodAllergy = (text: string): boolean => {
   if (none(said)) return true;
   const [, first, rest] =
     /^((?:(?:no|sorry|actually|oh)[ ,.!]+)*[^.,;!]*)[.,;!]+\s*([^]*)$/.exec(said) ?? [];
-  return (
-    first !== undefined &&
-    none(first.replace(/^no[.!] ?/, '')) &&
-    THEN_ORDER.test(rest!) &&
-    !SOMEBODY.test(rest!)
-  );
+  return first !== undefined && none(first.replace(/^no[.!] ?/, '')) && ordinary(rest!);
 };
 const BARE_NO = /^\s*(?:no|nope|nah|nahi|nahin|nhi)[.!\s]*$/i;
 /**
@@ -601,22 +623,19 @@ export const answersAllergy = (text: string, asked: boolean, only = false): bool
 const MINE = `(?:me and )?(?:my|diet (?:and|or|&)) (?:(?:my|budget|own|saved|usual|known|existing|current|food|dietary|diet|health|preferences?|restrictions?|requirements?|needs|profile|and|or)[ ,&/+]+)*${ALLERGY}\\b(?![-']| of (?:my|his|her|our|the)\\b)`;
 const OWN = new RegExp(
   [
-    `\\b(?:fit(?:s|ting)?|suit(?:s|able|ing)?|match(?:es|ing)?|meets?|respect(?:s|ing)?|honou?r(?:s|ing)?|follow(?:s|ing)?|accommodat(?:e|es|ing)|consider(?:s|ing)?|remember(?:ing)?|know|check(?:ing)?|appl(?:y|ies|ying)|use|using|avoid(?:s|ing)?|within|in|per|given|for|with|around|about|against|keep(?:ing)?|tak(?:e|ing)|bear(?:ing)?|ignor(?:e|ing)|forget|(?<!\\b(?:due|thanks|owing) )to|on|(?<!\\bbecause )of) ${MINE}`,
-    `(?:\\b(?:not|never|without|(?:nothing|not anything) (?:that|which)(?: \\p{L}+)?)|n't) (?:triggers?|triggering|affects?|affecting|sets? off|setting off) ${MINE}`,
-    `\\b${MINE} (?:are |is |should be |must be )?(?:already )?(?:saved|stored|respected|considered|(?:on|in) (?:my|the|your) (?:profile|account|file|records?))\\b`,
+    `\\b(?:fit(?:s|ting)?|suit(?:s|able|ing)?|match(?:es|ing)?|meets?|respect(?:s|ing)?|honou?r(?:s|ing)?|follow(?:s|ing)?|accommodat(?:e|es|ing)|consider(?:s|ing)?|remember(?:ing)?|mind|know|check(?:ing)?|appl(?:y|ies|ying)|use|using|avoid(?:s|ing)?|within|in|per|given|for|with|around|about|against|keep(?:ing)?|tak(?:e|ing)|bear(?:ing)?|ignor(?:e|ing)|forget|(?<!\\b(?:due|thanks|owing) )to|on|(?<!\\bbecause )of) ${MINE}`,
+    `(?:\\b(?:not|never|without|nothing(?: (?:that|which)(?: \\p{L}+)?)?)|(?<=n't)) (?:triggers?|triggering|affects?|affecting|sets? off|setting off) ${MINE}`,
+    `\\b${MINE} (?:are |is |should be |must be )?(?:already )?(?:respected|considered|(?:saved |stored )?(?:on|in) (?:my|the|your) (?:profile|account|file|records?)|saved|stored)\\b`,
     `\\b${ALLERGY}(?: (?:i|that i|that is|that are|which is|which are))?(?: have)?(?: saved)? (?:on|in|from) (?:my|the) (?:profile|account)\\b`,
   ].join('|'),
   'gu',
 );
 /** Speaks of the person's own allergies without stating one. */
 export const ownAllergies = (message: string): boolean => plain(message).search(OWN) >= 0;
-/** next to one's own allergies: one more, or somebody else's ("but my wife's are not") */
-const ONE_MORE =
-  /\b(?:have|has|got|developed) (?:also )?(?:another|an? new|one more|a second|more|others)\b|\b(?:my|our|his|her) \p{L}+'s (?:is|are|isn't|aren't|has|have|too|also)\b/u;
 /** Speaks of an allergy, and neither names a food nor denies one. A mere mention of one's own is no such statement. */
 export function namesNoFood(message: string): boolean {
-  const text = plain(message).replace(OWN, 'that');
-  const more = ownAllergies(message) && ONE_MORE.test(text);
+  const text = plain(message).replace(OWN, ' that ');
+  const more = ownAllergies(message) && !ordinary(text);
   // "I'm not allergic but my kid is"
   if (new RegExp(`${ALLERG}.*\\bbut\\b.*\\b(?:is|are|has|does)$`).test(text.replace(/[.! ]+$/, '')))
     return readRestrictions(message).allergens.length === 0;
