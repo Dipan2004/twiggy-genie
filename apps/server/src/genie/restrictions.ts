@@ -639,21 +639,23 @@ const OWN = new RegExp(
 export const ownAllergies = (message: string): boolean => plain(message).search(OWN) >= 0;
 /** Another person, in a message about allergies. Names are not here; SOMEBODY_HAS finds those. */
 const PERSON =
-  "(?:(?:wife|husband|hubby|hubs|spouse|missus|partner|fianc[eé]e?|girlfriend|boyfriend|gf|bf|son|daughter|child|children|kid|kiddo|toddler|infant|baby(?! corn)|mom|mum|mommy|mummy|mother|dad|daddy|papa|father|parent|brother|sister|sis|sibling|twin|uncle|aunt|aunty|auntie|cousin|niece|nephew|grand(?:ma|pa|mother|father|son|daughter|child|children|kid|parent)|(?:mother|father|sister|brother)-in-law|in-law|friend|flatmate|roommate|room mate|housemate|colleague|co-?worker|teammate|boss|neighbou?r|guest|someone|somebody|everyone|everybody|others|biwi|patni|pati|be?ti|be?ta|bete|bachch?[aeio]n?|maa(?! ki dal)|bhai|be?hen|didi|dost|dadi|nani|ghar ?wal[aei]|family(?! (?:pack|size|combo|restaurant))|one of us|mehma+n)(?:'?s)?)";
+  "(?:(?:wife|husband|hubby|hubs|spouse|missus|partner|fianc[eé]e?|girlfriend|boyfriend|gf|bf|son|daughter|child|children|kid|kiddo|toddler|infant|baby(?! corn)|mom|mum|mommy|mummy|mother|dad|daddy|papa|father|parent|brother|sister|sis|sibling|twin|uncle|aunt|aunty|auntie|cousin|niece|nephew|grand(?:ma|pa|mother|father|son|daughter|child|children|kid|parent)|(?:mother|father|sister|brother)-in-law|in-law|friend|flatmate|roommate|room mate|housemate|colleague|co-?worker|teammate|boss|neighbou?r|guest|someone|somebody|everyone|everybody|others|biwi|patni|pati|be?ti|be?ta|bete|bachch?[aeio]n?|maa(?! ki dal)|bhai|be?hen|didi|dost|dadi|nani|ghar ?wal[aei]|family(?! (?:pack|size|combo|restaurant))|one of us|mehma+n|she|he|her|hers|his|usko|uski|uska|unko|unki|use hai|except|unlike|apart from)(?:'?s)?)";
 /** "nobody in my family has an allergy", "my wife has no allergies", "I'm not allergic to anything", "mujhe koi allergy nahi hai" */
 const DENIAL = new RegExp(
   `(?:\\b(?:nobody|no one|none of (?:us|them))(?: (?:in|at) \\p{L}+(?: \\p{L}+)?)? (?:has|have|is) (?:(?:an?|any|food) )*(?:${ALLERGY}|${ALLERGIC}))|` +
     `(?:\\b(?:(?:my|our|the|meri|mere|mera) )?${PERSON} )?(?:\\b(?:has|have|had|got|ko) )?(?:` +
     `(?:\\b(?:no|zero|without|koi|not have|never had)|(?:don'?t|doesn'?t) have)(?: (?!${PERSON}\\b)\\p{L}+){0,3}? ${ALLERGY}(?: (?:nahi|nahin|nhi)(?: (?:hai|h))?)?|` +
-    `\\b(?:koi |food )*${ALLERGY} (?:nahi|nahin|nhi)(?: (?:hai|h))?|` +
+    `\\b(?:koi |food )*(?:${ALLERGY}|${ALLERGIC}) (?:nahi|nahin|nhi)(?: (?:hai|h|hoo?n|hu))?|` +
     `(?:\\bnot|n't) ${ALLERGIC})(?![\\p{L}])`,
   'gu',
 );
 /** "Rahul has one", "Rahul does", "Rahul ko hai" */
 const NOT_SOMEBODY =
-  '(?:i|you|it|we|they|this|that|what|which|who|there|food|always|already|budget|mujhe|mujhko|humko|hume|yeh?|kya)';
+  '(?:i|you|it|we|they|this|that|what|which|who|there|here|food|all|everything|nothing|always|already|budget|address|order|mujhe|mujhko|mereko|humko|hume|yeh?|kya|nahi|nahin|nhi|bhookh|theek|thik|bas)';
 const SOMEBODY_HAS = new RegExp(
-  `(?:^|[^\\p{L}])(?!${NOT_SOMEBODY} )\\p{L}[\\p{L}'-]* (?:(?:has|have|got|gets) (?:one|some|it|them|several|many|a few|the same)(?! \\p{L}+ (?:dish|item|option))|(?:has|does|ko (?:hai|h|hoti))(?= *(?:[.,;!?()\\n]|$)))(?!\\p{L})`,
+  `(?:^|[^\\p{L}])(?!${NOT_SOMEBODY} )\\p{L}[\\p{L}'-]* (?:(?:has|have|got|gets) (?:one|some|it|them|several|many|a few|a couple|the same)|(?:has|does)(?= *$)|ko (?:hai|h|hoti)|reacts?)(?!\\p{L})|` +
+    // the whole clause: "Divya is", "Raju hai"
+    `^ *(?!${NOT_SOMEBODY} )\\p{L}[\\p{L}'-]* (?:is|hai)(?: (?:though|tho|too|also|bhi))? *$`,
   'u',
 );
 /** Somebody else in a message that speaks of an allergy: "I have no allergies my wife does". The ways to say it are endless, so any other person will do. */

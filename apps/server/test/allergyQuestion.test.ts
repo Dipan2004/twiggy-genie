@@ -338,3 +338,25 @@ it.each([
   'my wife has no allergies',
   'no food allergy, family pack please',
 ])('nobody has one: %s', (t) => expect(namesNoFood(t)).toBe(false));
+
+it.each([
+  "I'm not allergic, Divya is",
+  "I'm not allergic to anything. Rohan is",
+  'I am not allergic, she is',
+  'I have no allergies, Priya is though',
+  'main allergic nahi hoon, Raju hai',
+  'mujhe allergy nahi hai, usko hai',
+  'mujhe allergy nahi hai lekin use hai',
+  'mujhe allergy nahi hai magar Priya ko hoti hai',
+  'mereko allergy nahi hai, chotu ko hai thoda',
+  'no allergies for me but hers are bad',
+  'no allergies here except for Dev',
+  'no allergies, Ritu reacts badly',
+])('not me, but: %s', (t) => expect(namesNoFood(t)).toBe(true));
+it.each([
+  "I'm not allergic to anything, what is good",
+  'no allergies, is it open',
+  'mujhe koi allergy nahi hai. bhookh hai',
+  'no allergies, delivery address is the same',
+  'no allergies, use my saved address',
+])('nobody has one: %s', (t) => expect(namesNoFood(t)).toBe(false));
