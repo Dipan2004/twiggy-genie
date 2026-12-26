@@ -13,7 +13,7 @@ export async function limitStillOpen(db: Pool | Tx, userId: string): Promise<boo
   const since = await textsSinceQuestion(db, userId, [limitQuestion, liftQuestion]);
   if (!since) return false;
   const dishes = await dishNames(db);
-  return !since.some((t) =>
+  return !since.texts.some((t) =>
     ['clear', 'lift'].includes(parseLimit(t, { asked: true, dishes }).kind),
   );
 }

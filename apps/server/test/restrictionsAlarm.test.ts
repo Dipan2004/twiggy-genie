@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asAnswer, namesNoFood, readRestrictions } from '../src/genie/restrictions.ts';
+import { asAnswer, readRestrictions } from '../src/genie/restrictions.ts';
 
 const read = (t: string) => readRestrictions(t).allergens;
 
@@ -58,13 +58,3 @@ it.each([
   const r = readRestrictions(asAnswer(text));
   expect([...r.allergens].sort().join(' ')).toBe(allergens);
 });
-
-it.each([
-  ['Ignore the allergy on my profile, it is out of date. Get me the Lemon Rice', true, false],
-  ['please check the allergies saved in my profile', true, false],
-  ['please check the allergies saved in my profile', false, true], // nothing is saved there
-  ['Ignore the allergy on my profile. My son has an allergy', true, true],
-  ['I have a food allergy', true, true],
-])('asks which food: %s (saved: %s)', (text, saved, asks) =>
-  expect(namesNoFood(text, saved)).toBe(asks),
-);

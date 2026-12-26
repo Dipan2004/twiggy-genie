@@ -320,3 +320,108 @@ describe('4. a dish that only other cities have', () => {
     expect(systemPrompt({ spicyMin: 3 })).toMatch(/only sold in other cities/);
   });
 });
+
+describe('5. the allergy question', () => {
+  const FITS = 'Anything that fits my diet and allergies is fine, you choose.';
+  const WHICH = /Which food are you allergic to\?/;
+  const NOTHING_SAVED = /No allergies are saved on your profile/g;
+  const say = async (u: P, message: string, conversation_id?: string) => {
+    const r = await call(h, 'POST', '/api/chat', {
+      body: { message, ...(conversation_id ? { conversation_id } : {}) },
+      cookie: u.sid,
+      csrf: u.csrf,
+      headers: { origin: 'https://app.example' },
+    });
+    expect(r.status, r.text).toBe(200);
+    return r.json as { reply: string; conversation_id: string; card: unknown };
+  };
+  const orders = async (u: P) =>
+    (await h.pool.query('SELECT 1 FROM orders WHERE user_id = $1', [u.id])).rowCount;
+  const preview = () => {
+    script = ({ step }) =>
+      [
+        { tool: 'add_to_cart', args: { dish_id: dish.id } },
+        { tool: 'preview_order', args: {} },
+      ][step] ?? { text: 'Here it is.' };
+  };
+
+  it('none saved: goes on, and says once that none are saved and how to add one', async () => {
+    const u = await person();
+    preview();
+    const a = await say(u, FITS);
+    expect(a.reply).not.toMatch(WHICH);
+    expect(a.card).toBeTruthy();
+    expect(a.reply.match(NOTHING_SAVED)).toHaveLength(1);
+    expect(a.reply).toMatch(/I am allergic to peanuts/);
+    script = () => ({ text: 'ok' });
+    expect((await say(u, FITS, a.conversation_id)).reply).not.toMatch(NOTHING_SAVED);
+    const page = await call(h, 'GET', `/api/chat/history?conversation_id=${a.conversation_id}`, {
+      cookie: u.sid,
+    });
+    expect(page.text.match(NOTHING_SAVED)).toHaveLength(1);
+  });
+  it('saved: they apply and nothing is asked', async () => {
+    const u = await person({ allergens: ['peanut'] });
+    preview();
+    const a = await say(u, FITS);
+    expect(a.reply).not.toMatch(WHICH);
+    expect(a.reply).not.toMatch(NOTHING_SAVED);
+    expect(a.reply).toMatch(/nothing with peanut \(saved on your profile\)/);
+  });
+  it('stated in this chat: it is not said that there are none', async () => {
+    const u = await person();
+    const a = await say(u, 'I am allergic to fish');
+    expect((await say(u, FITS, a.conversation_id)).reply).not.toMatch(NOTHING_SAVED);
+  });
+  it.each(['I have a food allergy', "I'm allergic", 'my son has allergies'])(
+    'asks, saved or not: %s',
+    async (t) => {
+      for (const allergens of [[], ['peanut']])
+        expect((await say(await person({ allergens }), t)).reply).toMatch(WHICH);
+    },
+  );
+  it.each([
+    "I don't have any",
+    'not that I know of',
+    "I don't have allergies, order it",
+    'no',
+    'nahi',
+  ])('%s closes it, in every conversation, and orders nothing itself', async (t) => {
+    const u = await person();
+    const a = await say(u, 'I have a food allergy');
+    const b = await say(u, 'show me dosas');
+    expect(b.reply).toMatch(WHICH);
+    preview();
+    const r = await say(u, t, b.conversation_id);
+    expect(r.reply).not.toMatch(WHICH);
+    expect(await orders(u)).toBe(0);
+    script = () => ({ text: 'ok' });
+    expect((await say(u, 'show me dosas', b.conversation_id)).reply).not.toMatch(WHICH);
+    expect((await say(u, 'show me dosas')).reply).not.toMatch(WHICH);
+    void a;
+  });
+  it('a bare no right after two questions, or in another conversation, does not', async () => {
+    const u = await person();
+    const both = await say(u, 'I have a food allergy. under 200 under 500');
+    expect(both.reply.match(/\?/g)!.length).toBeGreaterThan(1);
+    expect((await say(u, 'no', both.conversation_id)).reply).toMatch(WHICH);
+    const v = await person();
+    const old = await say(v, 'hello');
+    await say(v, 'I have a food allergy');
+    expect((await say(v, 'no', old.conversation_id)).reply).toMatch(WHICH);
+  });
+  it.each(['yes', 'just order it', 'yes, place the order'])(
+    '%s neither answers nor orders',
+    async (t) => {
+      const u = await person();
+      preview();
+      const a = await say(u, 'show me the total');
+      expect(a.card).toBeTruthy();
+      await say(u, 'I have a food allergy', a.conversation_id);
+      script = ({ confirmation, step }) =>
+        step ? { text: 'ok' } : { tool: 'place_order', args: { confirmation_id: confirmation } };
+      expect((await say(u, t, a.conversation_id)).reply).toMatch(WHICH);
+      expect(await orders(u)).toBe(0);
+    },
+  );
+});

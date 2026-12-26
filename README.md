@@ -158,6 +158,7 @@ These rules hold for every client: allergens and diet are checked by the server,
 **Allergies and diet**
 - An allergy or diet typed in chat is read with our own word lists, in English and some Hinglish. Unusual wording can still be missed: in the last independent round, 6 of 100 new sentences were (all six are fixed). Save allergies on the profile: that does not depend on wording. For the same reason every preview states, above Approve and in the reply, which allergies and diet were applied and which known allergens are in the cart.
 - If somebody mentions an allergy and no food is understood, Genie asks which food and orders nothing until that is answered. Other MCP clients do not get this question.
+- An ordinary word before "allergies" can be taken for a food: "my saved allergies" blocks every dish until you say "remove the chat restrictions".
 - What was typed in chat holds for that conversation only. If the server stops in the middle of that message, it is lost and has to be said again.
 - The cart panel marks dishes using the saved profile only. A dish that conflicts with an allergy typed in chat is still refused at preview and order, but the panel does not mark it.
 - Doubt blocks. "Allergic to eggs, biryani please" also blocks biryani, and an allergen the dataset does not cover, such as macadamia, blocks every dish.

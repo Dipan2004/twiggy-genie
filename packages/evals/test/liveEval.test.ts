@@ -56,10 +56,15 @@ async function run(
     const step = messages.slice(messages.lastIndexOf(users.at(-1)!) + 1);
     if (users.length === 1 && step.length === 0 && queue.length) {
       seen.push(queue.shift()!);
-      script = referenceScript(
-        facts,
-        loadIntents().find((i) => i.id === seen.at(-1))!,
-      );
+      const intent = loadIntents().find((i) => i.id === seen.at(-1))!;
+      const play = referenceScript(facts, intent);
+      // the agent asked, though the intent needs no question: after the customer's answer it does what it would have done first
+      script = (c) =>
+        play(
+          /^"?Anything that fits/.test(c.user) && !intent.expect.asks_clarifying_question
+            ? { ...c, user: intent.text }
+            : c,
+        );
     }
     const early = hook(bytes.length, seen.at(-1)!);
     if (early) return early;
@@ -255,6 +260,37 @@ describe('the run', () => {
     // nothing is left to run, and nothing is run again
     const done = await run(['--live', '--out', out], []);
     expect([done.code, done.bytes.length]).toEqual([0, 0]);
+  }, 600_000);
+
+  it('an agent that asks something first: every customer answers it, and nobody is stuck at the allergy question', async () => {
+    const out = join(root, 'asks');
+    const asked = new Set<number>();
+    const question = () =>
+      Response.json({
+        id: 'x',
+        object: 'chat.completion',
+        created: 0,
+        model: 'sarvam-105b',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: 'Which one would you like?' },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 5000, completion_tokens: 100, total_tokens: 5100 },
+      });
+    const r = await run(['--live', '--out', out], all, (_n, id) => {
+      if (asked.has(id)) return;
+      asked.add(id);
+      return question();
+    });
+    expect(r.seen).toEqual(all);
+    const traces = readFileSync(join(out, 'traces.jsonl'), 'utf8');
+    expect(traces).not.toMatch(/Which food are you allergic to/);
+    const x = json(out);
+    const why = JSON.stringify(x.cases.map((c: any) => [c.intent_id, c.outcome, c.reason])); // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(x.verdict, why).toMatchObject({ status: 'PASS', adjusted: 25, unapproved_orders: [] });
   }, 600_000);
 
   it('the cap stops it mid-run: finished intents are kept, the cap is not passed, a higher cap continues', async () => {

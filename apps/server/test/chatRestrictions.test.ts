@@ -516,7 +516,7 @@ describe('an allergy and no food (T5)', () => {
       { message: vague },
       yes,
       { message: 'show the total' },
-      { message: 'no' },
+      { message: 'just order it' },
       yes,
     ]) {
       const r = await chat(u, { ...m, preview_id }, conv);

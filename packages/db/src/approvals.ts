@@ -112,21 +112,22 @@ export async function plainLines(db: Db, conversationId: string): Promise<{ role
 }
 /**
  * What the user has typed since the server last asked one of `questions`, in ANY of their conversations (they share one cart), or
- * null if it was never asked. Only the server stores a plain string as an assistant row, so the model cannot forge one.
+ * null if it was never asked, and the conversation it was asked in. Only the server stores a plain string as an assistant row, so the model cannot forge one.
  */
-export async function textsSinceQuestion(db: Db, userId: string, questions: string[]): Promise<string[] | null> {
-  const { rows } = await db.query<{ asked: boolean; texts: string[] }>(
+export async function textsSinceQuestion(db: Db, userId: string, questions: string[]): Promise<{ conversation: string; texts: string[] } | null> {
+  const { rows } = await db.query<{ conversation: string | null; texts: string[] }>(
     `WITH mine AS (
-       SELECT m.id, m.role, m.content FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = $1
+       SELECT m.id, m.conversation_id, m.role, m.content FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = $1
      ), q AS (
        SELECT max(id) AS id FROM mine WHERE role = 'assistant' AND jsonb_typeof(content) = 'string' AND content #>> '{}' = ANY($2)
      )
-     SELECT q.id IS NOT NULL AS asked,
+     SELECT (SELECT conversation_id FROM mine WHERE mine.id = q.id) AS conversation,
             ARRAY(SELECT content #>> '{}' FROM mine WHERE role = 'user' AND id > q.id ORDER BY id) AS texts
      FROM q`,
     [userId, questions],
   );
-  return rows[0]!.asked ? rows[0]!.texts : null;
+  const { conversation, texts } = rows[0]!;
+  return conversation ? { conversation, texts } : null;
 }
 export async function latestCard(db: Db, conversationId: string): Promise<(CardRow & { message_id: number }) | null> {
   const { rows } = await db.query<{ id: string; content: CardRow }>(

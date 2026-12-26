@@ -223,7 +223,6 @@ describe('c. an allergy and no food: nothing is ordered until it is answered', (
       'yes, place the order',
       { approve: true, preview_id, ...extra },
       'show me dosas',
-      'no',
       'yes',
       'yes, place the order over budget',
       'yes, place the order',

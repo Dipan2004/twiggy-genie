@@ -68,6 +68,8 @@ import {
   describe,
   isSaveQuestion,
   namesNoFood,
+  noneSaved,
+  ownAllergies,
   readRestrictions,
   readSaveAnswer,
   restrictionsIn,
@@ -361,16 +363,15 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         return { ...NOTHING, reply: chat.reply, costInr: 0, ...saved };
       }
       // while it is not known what an allergy is about, nothing else is done: no preview, no yes, no Approve click
-      const allergyAnswered = said.allergyOpen && answersAllergy(userText, said.asked);
+      const allergyAnswered =
+        said.allergyOpen && answersAllergy(userText, said.asked, said.onlyAsked);
       // "none" answers the allergy question, which was asked last, and not the one about the limit
       const limit =
         asking && allergyAnswered && !said.now.allergens.length
           ? { kind: 'unclear' as const, question: limitQuestion }
           : await hearLimit(pool, userId, userText, asking, saidOverLimit(history));
       const { profile } = await loadProfile(tx, userId);
-      if (
-        said.allergyOpen ? !allergyAnswered : namesNoFood(userText, profile.allergens.length > 0)
-      ) {
+      if (said.allergyOpen ? !allergyAnswered : namesNoFood(userText)) {
         const lines = [
           chat.applied,
           limit.kind === 'clear' && limit.note,
@@ -380,13 +381,22 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         for (const l of lines) await appendMessage(tx, convId, 'assistant', l);
         return { ...NOTHING, reply: lines.join('\n\n'), costInr: 0 };
       }
+      const none =
+        ownAllergies(userText) &&
+        !profile.allergens.length &&
+        !said.now.allergens.length &&
+        !said.lines.includes(noneSaved)
+          ? noneSaved
+          : undefined;
+      // its own row, so that it is known to be said
+      if (none) await appendMessage(tx, convId, 'assistant', none);
       const note =
         [limit.kind === 'clear' && limit.note, chat.note].filter(Boolean).join('\n\n') || undefined;
       // unclear, or the question is still unanswered (a preview, a yes, the Approve click): ask, and do nothing else
       if (limit.kind === 'unclear') {
         if (chat.applied) await appendMessage(tx, convId, 'assistant', chat.applied);
         await appendMessage(tx, convId, 'assistant', limit.question);
-        const reply = [chat.applied, limit.question].filter(Boolean).join('\n\n');
+        const reply = [none, chat.applied, limit.question].filter(Boolean).join('\n\n');
         return { ...NOTHING, reply, costInr: 0 };
       }
       // a message that states a limit is never a yes, whatever else it says
@@ -425,7 +435,7 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         const sorry = 'Sorry, I could not complete that just now. Please try again.';
         const reply = [note, chat.applied, sorry].filter(Boolean).join('\n\n');
         await appendMessage(tx, convId, 'assistant', reply);
-        return { ...NOTHING, failed, reply };
+        return { ...NOTHING, failed, reply: [none, reply].filter(Boolean).join('\n\n') };
       }
       const shown = turn.previews.at(-1);
       const p =
@@ -499,6 +509,7 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
       return {
         failed,
         reply: [
+          none,
           reply ||
             (order ? 'Your order is placed.' : card ? 'Here is your order preview.' : 'Done.'),
           chat.question,
@@ -542,6 +553,7 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
               before,
               now: restrictionsIn([asked ? asAnswer(text) : text], before),
               asked,
+              onlyAsked: onlyAllergyAsked(lines, lines.length),
               allergyOpen: await allergyStillOpen(tx, userId, lines),
               lines: lines.filter((l) => l.role === 'assistant').map((l) => l.text),
               last: lines.at(-1)?.role === 'assistant' ? lines.at(-1)!.text : '',
@@ -666,21 +678,35 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
 /** what preview_order says it checked every dish against */
 type Applied = { diet: Diet; allergens: string[] };
 
+type Lines = Awaited<ReturnType<typeof plainLines>>;
+/** Just before line `i` stands the allergy question, and the same answer asked nothing else (the limit question comes first). */
+const onlyAllergyAsked = (lines: Lines, i: number): boolean => {
+  const [before, last] = [lines[i - 2], lines[i - 1]];
+  return (
+    last?.role === 'assistant' &&
+    last.text === allergyQuestion &&
+    !(before?.role === 'assistant' && before.text.includes('?'))
+  );
+};
+/** The question was asked in these lines: has it been answered after the last time? Null if it was not asked. */
+const allergyAnsweredIn = (lines: Lines): boolean | null => {
+  const at = lines.findLastIndex((l) => l.role === 'assistant' && l.text === allergyQuestion);
+  if (at < 0) return null;
+  return lines.some(
+    (l, i) =>
+      i > at && l.role === 'user' && answersAllergy(l.text, l.asked, onlyAllergyAsked(lines, i)),
+  );
+};
 /**
  * Open in this conversation, or, as all of a person's conversations share one cart, the last time it was asked in any of them.
  * Read from the stored messages, never from the model.
  */
-async function allergyStillOpen(
-  tx: Tx,
-  userId: string,
-  lines: Awaited<ReturnType<typeof plainLines>>,
-): Promise<boolean> {
-  const at = lines.findLastIndex((l) => l.role === 'assistant' && l.text === allergyQuestion);
-  const answered = (l: { role: string; text: string; asked: boolean }) =>
-    l.role === 'user' && answersAllergy(l.text, l.asked);
-  if (at >= 0 && !lines.slice(at + 1).some(answered)) return true;
+async function allergyStillOpen(tx: Tx, userId: string, lines: Lines): Promise<boolean> {
+  if (allergyAnsweredIn(lines) === false) return true;
   const since = await textsSinceQuestion(tx, userId, [allergyQuestion]);
-  return !!since && !since.some((t) => answersAllergy(t, true));
+  if (!since || since.texts.some((t) => answersAllergy(t, true))) return false;
+  // a bare "no" counts only where the question was asked
+  return !allergyAnsweredIn(await plainLines(tx, since.conversation));
 }
 
 /** What the person stated in this conversation, before this message and with it. */
@@ -689,6 +715,8 @@ interface Said {
   now: Restrictions;
   /** the assistant's last words were a question about allergies */
   asked: boolean;
+  /** they were the server's question, and nothing else was asked with it */
+  onlyAsked: boolean;
   /** the server asked which food an allergy is about, and has no answer yet */
   allergyOpen: boolean;
   /** the server's own lines, and the very last line if it is one */

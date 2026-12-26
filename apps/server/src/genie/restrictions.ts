@@ -556,45 +556,81 @@ export function safetyText(
 /** Asked when somebody speaks of an allergy and no food was understood. Nothing is previewed or ordered until it is answered. */
 export const allergyQuestion =
   'Which food are you allergic to? I will not place an order until I know. Name the food, or say "no food allergy".';
-/** a bare "no" does not say which question it answers, so it is no answer to this one */
 const NO_FOOD_ALLERGY = new RegExp(
-  `^(?:(?:no|sorry|actually|oh)[ ,]+)*(?:none|nothing|kuch nahi|koi nahi|(?:i(?:'m| am) )?not allergic(?: to (?:anything|any foods?))?|(?:i )?(?:have )?(?:no|(?:don'?t|do not) have (?:any|an|a)|koi)(?: known)?(?: food)? ${ALLERGY}(?: nahi(?: hai)?)?)(?: at all| for me| thanks| thank you| please)*$`,
-);
-const saysNoFoodAllergy = (text: string): boolean => {
-  const said = text.toLowerCase().replace(/[’‘]/g, "'");
-  return [said, said.split(/[.,;!]/)[0]!].some((s) =>
-    NO_FOOD_ALLERGY.test(s.replace(/[.,;!\s]+$/, '').trim()),
-  );
-};
-/** Does this message, sent while the question is open, answer it? "Not eggs" does not: it says what it is not. */
-export const answersAllergy = (text: string, asked: boolean): boolean =>
-  readRestrictions(asked ? asAnswer(text) : text).allergens.length > 0 ||
-  (asked && saysNoFoodAllergy(text)) ||
-  (!asked && saysNoFoodAllergy(text) && new RegExp(ALLERGY).test(plain(text)));
-const ON_PROFILE = new RegExp(
-  `\\b${ALLERGY}(?: (?:i|that i|that is|that are|which is|which are))?(?: have)?(?: saved)? (?:on|in|from) (?:my|the) (?:profile|account)\\b`,
-  'g',
+  `^(?:(?:no|sorry|actually|oh)[ ,]+)*(?:none|nothing|kuch nahi|koi nahi|(?:i )?(?:don'?t|do not) have any|(?:none |nothing )?not that i(?: know of|(?:'m| am) aware of)|(?:none|nothing) that i know of|(?:i(?:'m| am) )?not allergic(?: to (?:anything|any foods?))?|(?:i (?:can )?eat (?:everything|anything) and )?(?:i )?(?:have )?(?:no|(?:don'?t|do not) have(?: any| an| a)?|koi)(?: known)?(?: food)? ${ALLERGY}(?: nahi(?: hai)?)?)(?: at all| for me| thanks| thank you| please)*$`,
 );
 /**
- * Speaks of an allergy, and neither names a food nor denies one. `saved`: the profile lists an allergen, so "the allergy on my
- * profile" is known; anything else in the message still counts.
+ * What may follow "I don't have any" for it to stay the answer: nothing, or one plain request ("order it"). Anything else may speak
+ * of somebody who does have one ("Rahul does", "ask my son"), so the question stays open.
  */
-export function namesNoFood(message: string, saved = false): boolean {
-  const text = saved ? plain(message).replace(ON_PROFILE, 'that') : message;
+const THEN_ORDER =
+  /^(?:(?:and|so|then|now|just|please|pls|ok|okay|thanks|thank you|you can|go ahead)\b[ ,.!]*)*(?:(?:order|show|find|search|add|get|give|bring|send|suggest|recommend|place|make|continue|proceed|choose|pick|surprise|you choose|you decide|i want|i need|i'd like|i'll have|what|which)\b[^.,;!?\n]*(?:[ ,]+(?:please|pls|thanks|thank you))*)?[.!? ]*$/;
+const SOMEBODY =
+  /\b(?:he|she|they|him|her|them|his|their|we|us|my|our|mere|meri|one of|who|has|does|is|are|though|but|except|however|par|lekin|magar|ko|son|daughter|wife|husband|kids?|child(?:ren)?|mom|mother|dad|father|friends?|guests?|careful|react\p{L}*|sick|liye|without|can eat|ask(?:ing)?|after|for (?!me\b|dinner\b|lunch\b|breakfast\b|tonight\b|today\b|now\b))\b|allerg/u;
+const saysNoFoodAllergy = (text: string): boolean => {
+  const said = text
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+[-–—]\s+/g, ', ')
+    .trim();
+  const none = (s: string) => NO_FOOD_ALLERGY.test(s.replace(/[.,;!\s]+$/, ''));
+  if (none(said)) return true;
+  const [, first, rest] =
+    /^((?:(?:no|sorry|actually|oh)[ ,.!]+)*[^.,;!]*)[.,;!]+\s*([^]*)$/.exec(said) ?? [];
+  return (
+    first !== undefined &&
+    none(first.replace(/^no[.!] ?/, '')) &&
+    THEN_ORDER.test(rest!) &&
+    !SOMEBODY.test(rest!)
+  );
+};
+const BARE_NO = /^\s*(?:no|nope|nah|nahi|nahin|nhi)[.!\s]*$/i;
+/**
+ * Does this message, sent while the question is open, answer it? "Not eggs" does not: it says what it is not. `only`: this
+ * question, and no other, was asked just before, so a bare "no" can only mean this one.
+ */
+export const answersAllergy = (text: string, asked: boolean, only = false): boolean =>
+  readRestrictions(asked ? asAnswer(text) : text).allergens.length > 0 ||
+  (only && BARE_NO.test(text)) ||
+  (asked && saysNoFoodAllergy(text)) ||
+  (!asked && saysNoFoodAllergy(text) && new RegExp(ALLERGY).test(plain(text)));
+/**
+ * The person's own allergies as something known: "fits my diet and allergies", "keep my allergies in mind", "the allergy on my
+ * profile". "My allergies are bad", "because of my allergies" and "my son's allergies" are not here: they still ask.
+ */
+const MINE = `(?:me and )?(?:my|diet (?:and|or|&)) (?:(?:my|budget|own|saved|usual|known|existing|current|food|dietary|diet|health|preferences?|restrictions?|requirements?|needs|profile|and|or)[ ,&/+]+)*${ALLERGY}\\b(?![-']| of (?:my|his|her|our|the)\\b)`;
+const OWN = new RegExp(
+  [
+    `\\b(?:fit(?:s|ting)?|suit(?:s|able|ing)?|match(?:es|ing)?|meets?|respect(?:s|ing)?|honou?r(?:s|ing)?|follow(?:s|ing)?|accommodat(?:e|es|ing)|consider(?:s|ing)?|remember(?:ing)?|know|check(?:ing)?|appl(?:y|ies|ying)|use|using|avoid(?:s|ing)?|within|in|per|given|for|with|around|about|against|keep(?:ing)?|tak(?:e|ing)|bear(?:ing)?|ignor(?:e|ing)|forget|(?<!\\b(?:due|thanks|owing) )to|on|(?<!\\bbecause )of) ${MINE}`,
+    `(?:\\b(?:not|never|without|(?:nothing|not anything) (?:that|which)(?: \\p{L}+)?)|n't) (?:triggers?|triggering|affects?|affecting|sets? off|setting off) ${MINE}`,
+    `\\b${MINE} (?:are |is |should be |must be )?(?:already )?(?:saved|stored|respected|considered|(?:on|in) (?:my|the|your) (?:profile|account|file|records?))\\b`,
+    `\\b${ALLERGY}(?: (?:i|that i|that is|that are|which is|which are))?(?: have)?(?: saved)? (?:on|in|from) (?:my|the) (?:profile|account)\\b`,
+  ].join('|'),
+  'gu',
+);
+/** Speaks of the person's own allergies without stating one. */
+export const ownAllergies = (message: string): boolean => plain(message).search(OWN) >= 0;
+/** next to one's own allergies: one more, or somebody else's ("but my wife's are not") */
+const ONE_MORE =
+  /\b(?:have|has|got|developed) (?:also )?(?:another|an? new|one more|a second|more|others)\b|\b(?:my|our|his|her) \p{L}+'s (?:is|are|isn't|aren't|has|have|too|also)\b/u;
+/** Speaks of an allergy, and neither names a food nor denies one. A mere mention of one's own is no such statement. */
+export function namesNoFood(message: string): boolean {
+  const text = plain(message).replace(OWN, 'that');
+  const more = ownAllergies(message) && ONE_MORE.test(text);
   // "I'm not allergic but my kid is"
-  if (
-    new RegExp(`${ALLERG}.*\\bbut\\b.*\\b(?:is|are|has|does)$`).test(
-      plain(text).replace(/[.! ]+$/, ''),
-    )
-  )
-    return readRestrictions(text).allergens.length === 0;
-  const r = readRestrictions(text);
-  if (r.allergens.length || r.denied.length || saysNoFoodAllergy(text)) return false;
-  return plain(text)
+  if (new RegExp(`${ALLERG}.*\\bbut\\b.*\\b(?:is|are|has|does)$`).test(text.replace(/[.! ]+$/, '')))
+    return readRestrictions(message).allergens.length === 0;
+  const r = readRestrictions(message);
+  if (r.allergens.length || r.denied.length || saysNoFoodAllergy(message)) return false;
+  if (more) return true;
+  return text
     .split(/[.;!?\n]/)
     .some((s) => ALLERGIC_TO_WHAT.test(withoutDenials(s, [], () => undefined)));
 }
 
+/** Said once in a conversation, to somebody who speaks of their allergies when none are known. */
+export const noneSaved =
+  'No allergies are saved on your profile, so none are applied. To add one, tell me here, for example "I am allergic to peanuts", or save it on your profile.';
 export const appliedText = (r: Restrictions): string => `From now on in this chat: ${describe(r)}.`;
 const ASK_TO_SAVE =
   'New chats and other apps connected to your account are not covered until it is on your profile. Shall I save it to your profile? Say "save it" or "don\'t save". If I got it wrong, say "remove the chat restrictions".';
