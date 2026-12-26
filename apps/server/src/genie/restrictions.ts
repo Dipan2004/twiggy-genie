@@ -571,8 +571,16 @@ export const answersAllergy = (text: string, asked: boolean): boolean =>
   readRestrictions(asked ? asAnswer(text) : text).allergens.length > 0 ||
   (asked && saysNoFoodAllergy(text)) ||
   (!asked && saysNoFoodAllergy(text) && new RegExp(ALLERGY).test(plain(text)));
-/** Speaks of an allergy, and neither names a food nor denies one. */
-export function namesNoFood(text: string): boolean {
+const ON_PROFILE = new RegExp(
+  `\\b${ALLERGY}(?: (?:i|that i|that is|that are|which is|which are))?(?: have)?(?: saved)? (?:on|in|from) (?:my|the) (?:profile|account)\\b`,
+  'g',
+);
+/**
+ * Speaks of an allergy, and neither names a food nor denies one. `saved`: the profile lists an allergen, so "the allergy on my
+ * profile" is known; anything else in the message still counts.
+ */
+export function namesNoFood(message: string, saved = false): boolean {
+  const text = saved ? plain(message).replace(ON_PROFILE, 'that') : message;
   // "I'm not allergic but my kid is"
   if (
     new RegExp(`${ALLERG}.*\\bbut\\b.*\\b(?:is|are|has|does)$`).test(

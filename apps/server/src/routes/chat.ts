@@ -355,7 +355,10 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         asking && allergyAnswered && !said.now.allergens.length
           ? { kind: 'unclear' as const, question: limitQuestion }
           : await hearLimit(pool, userId, userText, asking);
-      if (said.allergyOpen ? !allergyAnswered : namesNoFood(userText)) {
+      const { profile } = await loadProfile(tx, userId);
+      if (
+        said.allergyOpen ? !allergyAnswered : namesNoFood(userText, profile.allergens.length > 0)
+      ) {
         const lines = [
           chat.applied,
           limit.kind === 'clear' && limit.note,
