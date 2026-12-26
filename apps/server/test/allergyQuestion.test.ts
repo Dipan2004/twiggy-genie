@@ -1,4 +1,5 @@
 /** When the server asks "Which food are you allergic to?", and what answers it. No database; the chat is in siteFixes.test.ts. */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   answersAllergy,
@@ -245,3 +246,17 @@ it.each([
   "I don't have any money",
   "I don't have any idea",
 ])('4. no answer: %s', (t) => expect(answersAllergy(t, true, true)).toBe(false));
+
+it('every dish and restaurant of the dataset can be named next to "my allergies"', () => {
+  const read = (f: string) =>
+    JSON.parse(
+      readFileSync(new URL(`../../../data/twiggy_genie_v1/${f}.json`, import.meta.url), 'utf8'),
+    ) as { name: string; city: string }[];
+  const names = (f: string) => [...new Set(read(f).map((x) => x.name))];
+  const asks = [
+    ...names('dishes').map((d) => `Get me the ${d}, keep my allergies in mind`),
+    ...names('restaurants').map((r) => `anything from ${r} that fits my allergies`),
+    ...new Set(read('restaurants').map((r) => `dinner in ${r.city} that fits my allergies`)),
+  ].filter((t) => namesNoFood(t));
+  expect(asks).toEqual([]);
+});
