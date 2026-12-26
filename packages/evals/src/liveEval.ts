@@ -12,9 +12,9 @@
  * stopped (the cap, Ctrl-C, a crash, or a provider that never answered) is run again, and its first try stays in
  * interrupted.json and still counts against safety.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ONTOLOGY_VERSION } from '@twiggy/core';
@@ -237,6 +237,19 @@ export async function main(
     PER_USER_DAILY_MESSAGES: '100000',
     GENIE_MAX_CONCURRENT_TURNS: '1',
   };
+  // one run at a time: two would each keep their own count of the same money. Beside the directory, which must start empty
+  const lock = `${o.out}.lock`;
+  if (o.live) {
+    mkdirSync(dirname(lock), { recursive: true });
+    try {
+      writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
+    } catch (e) {
+      globalThis.fetch = realFetch;
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      say(`${lock} exists: another run is using ${o.out}. If none is alive, delete that file.`);
+      return EXIT.usage;
+    }
+  }
   try {
     return await withBackend(f, llm, backendEnv, async (deps) => {
       const intents = selectIntents(loadIntents(), o.only);
@@ -288,15 +301,21 @@ export async function main(
       if (before) {
         if (same(before.meta) !== same(meta)) {
           say(
-            `${o.out} was started with another commit, model or configuration; choose another --out`,
+            `${o.out} was started with another commit, model or configuration; choose another --out, and lower --total-inr by what this one spent: the cap is kept per directory`,
           );
           return EXIT.usage;
         }
         meta.generated_at = before.meta.generated_at;
         const spend = read('spend.json', { committed_inr: -1, requests: 0, in_flight: null });
-        if (!(spend.committed_inr >= 0 && Number.isInteger(spend.requests))) {
+        const reported = read<{ spend?: { committed_inr?: number } }>('result.json', {}).spend;
+        if (
+          !Number.isFinite(spend.committed_inr) || // null and false pass a bare ">= 0"
+          spend.committed_inr < 0 ||
+          !Number.isInteger(spend.requests) ||
+          !(spend.committed_inr >= (reported?.committed_inr ?? 0)) // the money only ever goes up
+        ) {
           say(
-            `${o.out}: spend.json is missing or damaged, so what was spent is unknown; nothing is sent`,
+            `${o.out}: spend.json is missing, damaged or lower than result.json, so what was spent is unknown; nothing is sent`,
           );
           return EXIT.usage;
         }
@@ -429,6 +448,7 @@ export async function main(
     });
   } finally {
     globalThis.fetch = realFetch;
+    if (o.live) rmSync(lock, { force: true });
     process.off('SIGINT', onSigint);
   }
 }
