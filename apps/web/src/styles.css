@@ -389,12 +389,16 @@ legend {
   flex-direction: column;
   gap: 16px;
 }
+.composer-note {
+  margin: 0;
+  padding: 8px max(24px, calc((100% - 720px) / 2)) 0;
+  border-top: 1px solid var(--line);
+}
 .composer {
   display: flex;
   gap: 8px;
   padding: 12px max(24px, calc((100% - 720px) / 2)) calc(16px + env(safe-area-inset-bottom));
   background: var(--bg);
-  border-top: 1px solid var(--line);
 }
 .composer input {
   flex: 1;

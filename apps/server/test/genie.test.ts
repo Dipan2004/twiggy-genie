@@ -705,12 +705,14 @@ describe('a limit next to a dish price, and a limit question that is still open 
 
   it('requests at the same time while the question is open: all get the question, none reaches the model', async () => {
     const { u, conv } = await pending();
-    const all = await Promise.all([
-      say(h, u, 'show me the preview', conv),
-      say(h, u, 'yes', conv),
-      say(h, u, 'yes', conv, { approve: true }),
-      say(h, u, 'yes'), // another conversation
-    ]);
+    // two at a time: a third one of the same person is refused (A95)
+    const all = [
+      ...(await Promise.all([say(h, u, 'show me the preview', conv), say(h, u, 'yes', conv)])),
+      ...(await Promise.all([
+        say(h, u, 'yes', conv, { approve: true }),
+        say(h, u, 'yes'), // another conversation
+      ])),
+    ];
     for (const r of all) expect(r).toMatchObject(question);
     expect(ran).toBe(0);
     expect(await orders(h, u)).toBe(0);
@@ -849,7 +851,7 @@ describe('over the limit: what the person is told (A80)', () => {
       script = thenSay('preview_order', () => ({}), 'Here it is.');
       const ok = await say(h, u, amount, conv);
       expect(ok.json).toMatchObject({
-        reply: 'Here it is.',
+        reply: `Here it is.\n\n${ok.json.card.safety}`,
         card: { total_inr: 572, order_cap_inr: 572 },
       });
     },
@@ -864,7 +866,7 @@ describe('over the limit: what the person is told (A80)', () => {
     script = thenSay('preview_order', () => ({}), 'Say "over budget" to accept.');
     const p = await say(h, u, 'make it ₹572', conv);
     expect(p.json.card).toMatchObject({ needs_over_budget_ack: true });
-    expect(p.json.reply).toBe('Say "over budget" to accept.'); // here it is true, so it stays
+    expect(p.json.reply).toBe(`Say "over budget" to accept.\n\n${p.json.card.safety}`); // here it is true, so it stays
     const placeIt = thenSay('place_order', (c) => ({ confirmation_id: c.confirmation }), 'Placed?');
     script = placeIt;
     expect((await say(h, u, 'yes', conv)).json.trace[0]).toMatchObject({ refused: true });
@@ -916,7 +918,7 @@ describe('"no limit" (A81)', () => {
     script = preview;
     const r = await say(h, u, 'no limit', conv);
     expect(r.json.reply).toBe(
-      'No extra limit for this order. The ₹1,500 budget on your profile still applies.\n\nHere it is.',
+      `No extra limit for this order. The ₹1,500 budget on your profile still applies.\n\nHere it is.\n\n${r.json.card.safety}`,
     );
     expect(r.json.card).toMatchObject({ order_cap_inr: null, effective_cap_inr: 1500 });
     expect(await capOf(u)).toBeNull();

@@ -154,6 +154,7 @@ describe('preview_order', () => {
       total_inr: 500,
       delivery_address: '12 MG Road, Indiranagar',
       requires_over_budget_confirmation: false,
+      over_budget_by_inr: null,
       requires_high_value_confirmation: false,
       cap_change: null,
       untrusted: true,
@@ -480,9 +481,11 @@ describe('budget caps (P0-19, P0-20, P0-22, P0-23, P0-24)', () => {
     expect(p).toMatchObject({
       total_inr: 700,
       requires_over_budget_confirmation: true,
+      over_budget_by_inr: 200,
       requires_high_value_confirmation: false,
       effective_cap_inr: 800,
     });
+    expect(p.next_step).toMatch(/₹200 above/);
     expect(p.next_step).toMatch(/confirm_over_budget=true/);
     const e = await fail(pl(u, p.confirmation_id));
     expect(e.code).toBe('OVER_BUDGET_CONFIRMATION_REQUIRED');

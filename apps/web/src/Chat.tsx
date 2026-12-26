@@ -382,6 +382,9 @@ export function Chat({ user, onProfileSaved }: { user: Profile; onProfileSaved?:
           {cart && <span className="amt">{inr(cart.subtotal_inr)}</span>}
           <ChevronUp size={16} strokeWidth={1.5} aria-hidden />
         </button>
+        <p className="note composer-note">
+          Save allergies on your profile; chat can miss some wordings.
+        </p>
         <form className="composer" onSubmit={submit}>
           <input
             name="message"

@@ -89,7 +89,6 @@ export async function loadMessages(db: Db, conversationId: string, limit = 60): 
   const first = all.findIndex((m) => m.role === 'user' && !isCardRow(m.content));
   return first < 0 ? [] : all.slice(first);
 }
-/** Every message the person typed in this conversation, however old, and every line the server itself wrote (plain strings only). */
 /** The last thing the assistant said is a question about allergies. Objects are the server's own cards and turn records. */
 const ASKS_ALLERGIES = `(role = 'assistant' AND content::text ~* '(allerg|intoleran|avoid)[^.!?]*[?]')`;
 export async function askedAllergies(db: Db, conversationId: string): Promise<boolean> {
@@ -100,6 +99,7 @@ export async function askedAllergies(db: Db, conversationId: string): Promise<bo
   );
   return rows[0]?.asked ?? false;
 }
+/** Every message the person typed in this conversation, however old, and every line the server itself wrote (plain strings only). */
 export async function plainLines(db: Db, conversationId: string): Promise<{ role: 'user' | 'assistant'; text: string; asked: boolean }[]> {
   const { rows } = await db.query<{ role: 'user' | 'assistant'; text: string; asked: boolean }>(
     `SELECT role, content #>> '{}' AS text, asked FROM (

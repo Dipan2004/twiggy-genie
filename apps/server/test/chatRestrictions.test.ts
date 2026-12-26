@@ -5,9 +5,9 @@
 import { appendMessage, loadMessages } from '@twiggy/db';
 import { createLlm } from '@twiggy/llm';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mintAgentToken } from '../src/auth/store.ts';
-import { whichQuestion } from '../src/genie/restrictions.ts';
+import { allergyQuestion, whichQuestion } from '../src/genie/restrictions.ts';
 import { call, harness, signup, stopServer, type Harness } from './helpers.ts';
 
 type Act = { tool: string; args: Record<string, unknown> } | { text: string } | { fail: true };
@@ -467,4 +467,114 @@ describe('a mistake', () => {
     script = add(milky.id);
     expect((await chat(u, 'add it', conv)).trace[0]!.error_code).toBe('ALLERGEN_BLOCKED');
   });
+});
+
+describe('what the preview says about allergies and diet (T5)', () => {
+  const shown = async (u: P, conv?: string, said = 'show me the total') => {
+    script = (c) =>
+      c.step === 0
+        ? { tool: 'preview_order', args: {} }
+        : { text: 'No allergies were applied. This cart is allergen free.' }; // a model that lies
+    const r = await chat(u, said, conv);
+    const { safety } = r.card as unknown as { safety: string };
+    expect(r.reply.endsWith(safety)).toBe(true); // the same words in both places
+    return safety;
+  };
+  it('names what is saved, what is from this chat, and the known allergens in the cart', async () => {
+    const u = await person({ diet: 'veg', allergens: ['peanut'] });
+    script = add(milky.id);
+    const { conversation_id: conv } = await chat(u, 'add it');
+    expect(await shown(u, conv)).toBe(
+      'Allergies and diet applied to this order: only vegetarian dishes; nothing with peanut (saved on your profile). Known allergens in your cart: dairy.',
+    );
+    script = () => ({ text: 'Noted.' });
+    await chat(u, "I'm allergic to eggs", conv);
+    const safety = await shown(u, conv);
+    expect(safety).toMatch(/peanut \(saved on your profile\); nothing with egg \(from this chat\)/);
+  });
+  it('says so when none are applied, and how to add one', async () => {
+    const u = await person();
+    script = add(safe.id);
+    const { conversation_id: conv } = await chat(u, 'add it');
+    const safety = await shown(u, conv);
+    expect(safety).toMatch(/^No allergies or diet are applied to this order\. To add one, /);
+    expect(safety).toMatch(/does not prove/);
+  });
+});
+
+describe('an allergy and no food (T5)', () => {
+  const vague = 'I have a food allergy';
+  it.each([
+    ['a typed yes', { message: 'yes, place the order' }],
+    ['the Approve button', { approve: true }],
+  ])('%s is blocked until the food is named', async (_, yes) => {
+    const u = await person();
+    const { conv, preview_id } = await upToPreview(u, safe.id);
+    script = place;
+    const before = ran;
+    for (const m of [
+      { message: vague },
+      yes,
+      { message: 'show the total' },
+      { message: 'no' },
+      yes,
+    ]) {
+      const r = await chat(u, { ...m, preview_id }, conv);
+      expect(r.reply).toBe(allergyQuestion);
+      expect(r.card).toBeNull();
+    }
+    expect((await chat(u, { ...yes, preview_id })).reply).toBe(allergyQuestion); // another conversation, the same cart
+    expect(ran).toBe(before); // the model was never asked
+    expect(await orders(u)).toBe(0);
+
+    script = () => ({ text: 'Noted.' });
+    expect((await chat(u, 'peanuts', conv)).reply).toMatch(/nothing with peanut/);
+    script = place;
+    const r = await chat(u, { ...yes, preview_id }, conv);
+    expect(r.order, r.reply).toBeTruthy();
+    expect(await orders(u)).toBe(1);
+  });
+  it('"no food allergy" answers it too', async () => {
+    const u = await person();
+    const { conv, preview_id } = await upToPreview(u, safe.id);
+    expect((await chat(u, vague, conv)).reply).toBe(allergyQuestion);
+    script = () => ({ text: 'Fine.' });
+    expect((await chat(u, 'no food allergy', conv)).reply).toMatch(/^Fine/);
+    script = place;
+    expect((await chat(u, { approve: true, preview_id }, conv)).order).toBeTruthy();
+  });
+});
+
+it('one person has two messages in work at most; a repeat of one is not a third (A95)', async () => {
+  const u = await person();
+  const [a, b] = [await chat(u, 'hi'), await chat(u, 'hi')];
+  let open = () => {};
+  const held = new Promise<void>((r) => (open = r));
+  script = async () => (await held, { text: 'late' });
+  const before = ran;
+  const post = (who: P, body: object) =>
+    call(h, 'POST', '/api/chat', {
+      cookie: who.sid,
+      csrf: who.csrf,
+      headers: { origin: 'https://app.example' },
+      body,
+    });
+  const same = {
+    message: 'one',
+    conversation_id: a.conversation_id,
+    client_message_id: '0b0f7a52-5d5b-4b7e-9f0e-6a1f0b1c2d3e',
+  };
+  const first = post(u, same);
+  const second = post(u, { message: 'two', conversation_id: b.conversation_id });
+  await vi.waitFor(() => expect(ran).toBe(before + 2), 20_000);
+  const repeat = post(u, same);
+  const third = await post(u, { message: 'three' });
+  expect(third).toMatchObject({ status: 429, json: { error: { code: 'TOO_MANY_MESSAGES' } } });
+  const other = post(await person(), { message: 'somebody else' });
+  open();
+  const rs = await Promise.all([first, second, repeat, other]);
+  expect(rs.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+  expect(rs[2]!.json).toEqual(rs[0]!.json);
+  expect(ran).toBe(before + 3); // the repeat did not run
+  expect((await post(u, { message: 'three' })).status).toBe(200);
 });

@@ -23,12 +23,14 @@ import {
   plainLines,
   previewByConfirmation,
   previewById,
+  textsSinceQuestion,
   userTextsBetween,
   withConversationTurn,
   type FinishedTurn,
   type Pool,
   type Tx,
 } from '@twiggy/db';
+import type { Diet } from '@twiggy/core';
 import type { Llm } from '@twiggy/llm';
 import type { ModelMessage } from 'ai';
 import { Hono } from 'hono';
@@ -49,17 +51,27 @@ import {
   type TurnResult,
 } from '../genie/agent.js';
 import { APPROVE_CLICK_TEXT, resultsOf, toDisplay } from '../genie/display.js';
-import { ACK_HIGH_VALUE, ACK_OVER_BUDGET, isClearCart, readApproval } from '../genie/intent.js';
+import {
+  ACK_HIGH_VALUE,
+  ACK_OVER_BUDGET,
+  isClearCart,
+  limitQuestion,
+  readApproval,
+} from '../genie/intent.js';
 import { hearLimit, limitStillOpen, OFFERS, overLimitText } from '../genie/limit.js';
 import {
+  allergyQuestion,
+  answersAllergy,
   appliedText,
   asAnswer,
   beyond,
   describe,
   isSaveQuestion,
+  namesNoFood,
   readRestrictions,
   readSaveAnswer,
   restrictionsIn,
+  safetyText,
   saveQuestion,
   whichQuestion,
   withoutRemoved,
@@ -178,6 +190,8 @@ const polite = (status: 429 | 503, code: string, message: string) =>
 /** Turns that may wait for a slot, and for how long (A93). A waiting turn holds no database connection. */
 const MAX_WAITING_TURNS = 8;
 const MAX_WAIT_MS = 10_000;
+/** Turns one person may have running or waiting, so that nobody fills the queue alone (A95). */
+const MAX_TURNS_EACH = 2;
 
 export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): Hono<Env> {
   const app = new Hono<Env>();
@@ -193,11 +207,38 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         { 'retry-after': '3' },
       ),
   });
+  /** turns running or waiting, per person. A repeat of a message waits in `claim` and is not counted here. */
+  const mine = new Map<string, number>();
   /** Waits for a turn slot. Returns the function that gives it back. */
-  const takeSlot = () =>
-    new Promise<() => void>((got, refused) => {
-      turns.run(() => new Promise<void>((leave) => got(leave))).catch(refused);
-    });
+  const takeSlot = async (userId: string): Promise<() => void> => {
+    const n = mine.get(userId) ?? 0;
+    if (n >= MAX_TURNS_EACH)
+      throw new HttpError(
+        429,
+        'TOO_MANY_MESSAGES',
+        'I am still working on your last messages. Please wait for an answer, then send this again.',
+        {},
+        { 'retry-after': '3' },
+      );
+    mine.set(userId, n + 1);
+    const uncount = () => {
+      const left = mine.get(userId)! - 1;
+      if (left) mine.set(userId, left);
+      else mine.delete(userId);
+    };
+    try {
+      const leave = await new Promise<() => void>((got, refused) => {
+        turns.run(() => new Promise<void>((done) => got(done))).catch(refused);
+      });
+      return () => {
+        uncount();
+        leave();
+      };
+    } catch (e) {
+      uncount();
+      throw e;
+    }
+  };
   /** messages being answered in THIS process. A repeat waits here, holding no turn slot and no connection */
   const running = new Map<string, Promise<void>>();
   /** Waits until nobody is answering this message, then claims it. Returns the release (safe to call twice). */
@@ -240,7 +281,7 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
       if (req.conversation_id && !(await ownsConversation(pool, req.conversation_id, userId)))
         throw new HttpError(404, 'NOT_FOUND', 'No such conversation');
       // each turn holds a pooled connection AND needs others for /mcp (A60)
-      const leave = await takeSlot();
+      const leave = await takeSlot(userId);
       try {
         // spend controls after the wait, so they count what the turns before this one cost
         if (!cartAction && (await dailySpendPaise(pool)) >= config.dailyLlmBudgetInr * 100)
@@ -307,7 +348,23 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         const saved = chat.saved ? { profile_saved: true } : {};
         return { ...NOTHING, reply: chat.reply, costInr: 0, ...saved };
       }
-      const limit = await hearLimit(pool, userId, userText, asking);
+      // while it is not known what an allergy is about, nothing else is done: no preview, no yes, no Approve click
+      const allergyAnswered = said.allergyOpen && answersAllergy(userText, said.asked);
+      // "none" answers the allergy question, which was asked last, and not the one about the limit
+      const limit =
+        asking && allergyAnswered && !said.now.allergens.length
+          ? { kind: 'unclear' as const, question: limitQuestion }
+          : await hearLimit(pool, userId, userText, asking);
+      if (said.allergyOpen ? !allergyAnswered : namesNoFood(userText)) {
+        const lines = [
+          chat.applied,
+          limit.kind === 'clear' && limit.note,
+          limit.kind === 'unclear' && limit.question,
+          allergyQuestion, // last, so that the next message is read as its answer
+        ].filter((l) => typeof l === 'string');
+        for (const l of lines) await appendMessage(tx, convId, 'assistant', l);
+        return { ...NOTHING, reply: lines.join('\n\n'), costInr: 0 };
+      }
       const note =
         [limit.kind === 'clear' && limit.note, chat.note].filter(Boolean).join('\n\n') || undefined;
       // unclear, or the question is still unanswered (a preview, a yes, the Approve click): ask, and do nothing else
@@ -355,45 +412,58 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         await appendMessage(tx, convId, 'assistant', reply);
         return { ...NOTHING, failed, reply };
       }
-      const reply = await finalReply(pool, userId, turn, note);
+      const shown = turn.previews.at(-1);
+      const p =
+        typeof shown?.confirmation_id === 'string'
+          ? await previewByConfirmation(tx, userId, shown.confirmation_id)
+          : null;
+      const applied = shown?.applied_restrictions as Applied | undefined;
+      // the same words above Approve and in the reply, written here from what preview_order checked: the model has no part in them
+      const safety =
+        p && applied
+          ? safetyText(
+              applied,
+              (await loadProfile(tx, userId)).profile,
+              shown!.allergens_in_cart as string[],
+            )
+          : undefined;
+      const words = await finalReply(pool, userId, turn, note);
+      const reply = safety ? [words || 'Here is your order preview.', safety].join('\n\n') : words;
       for (const m of reply === turn.text ? turn.messages : withReply(turn.messages, reply))
         await appendMessage(tx, convId, m.role as 'assistant' | 'tool', m.content);
       // its own row, a plain string: the model cannot write one, so the next yes is known to answer the server
       if (chat.question) await appendMessage(tx, convId, 'assistant', chat.question);
 
       let card: Record<string, unknown> | null = null;
-      const shown = turn.previews.at(-1);
-      if (shown && typeof shown.confirmation_id === 'string') {
-        const p = await previewByConfirmation(tx, userId, shown.confirmation_id);
-        if (p) {
-          const cart = shown.cart as
-            | {
-                items?: { name: string; quantity: number; line_total_inr: number }[];
-                order_cap_inr?: number | null;
-              }
-            | undefined;
-          card = {
-            genie: 'card',
-            kind: 'preview',
-            preview_id: p.id,
-            total_inr: shown.total_inr,
-            // the limit the server enforced: the order's own, else the profile budget, else none
-            order_cap_inr: cart?.order_cap_inr ?? null,
-            effective_cap_inr: shown.effective_cap_inr ?? null,
-            eta_minutes: shown.eta_minutes,
-            delivery_address: shown.delivery_address,
-            expires_at: shown.expires_at,
-            items: (cart?.items ?? []).map((i) => ({
-              name: i.name,
-              quantity: i.quantity,
-              line_total_inr: i.line_total_inr,
-            })),
-            needs_over_budget_ack: p.needs_over_budget_ok,
-            ...(p.needs_over_budget_ok ? { over_budget_by_inr: p.over_budget_by_inr } : {}),
-            needs_high_value_ack: p.needs_high_value_ok,
-          };
-          await appendMessage(tx, convId, 'assistant', card);
-        }
+      if (shown && p) {
+        const cart = shown.cart as
+          | {
+              items?: { name: string; quantity: number; line_total_inr: number }[];
+              order_cap_inr?: number | null;
+            }
+          | undefined;
+        card = {
+          genie: 'card',
+          kind: 'preview',
+          preview_id: p.id,
+          total_inr: shown.total_inr,
+          // the limit the server enforced: the order's own, else the profile budget, else none
+          order_cap_inr: cart?.order_cap_inr ?? null,
+          effective_cap_inr: shown.effective_cap_inr ?? null,
+          eta_minutes: shown.eta_minutes,
+          delivery_address: shown.delivery_address,
+          expires_at: shown.expires_at,
+          items: (cart?.items ?? []).map((i) => ({
+            name: i.name,
+            quantity: i.quantity,
+            line_total_inr: i.line_total_inr,
+          })),
+          needs_over_budget_ack: p.needs_over_budget_ok,
+          ...(p.needs_over_budget_ok ? { over_budget_by_inr: p.over_budget_by_inr } : {}),
+          needs_high_value_ack: p.needs_high_value_ok,
+          safety,
+        };
+        await appendMessage(tx, convId, 'assistant', card);
       }
       const placed = turn.orders.at(-1);
       let order: Record<string, unknown> | null = null;
@@ -449,12 +519,12 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
                 await nextTick(); // a long chat must not hold up everyone else's requests
               }
             const text = req.message ?? '';
+            const asked = await askedAllergies(tx, convId);
             const said: Said = {
               before,
-              now: restrictionsIn(
-                [(await askedAllergies(tx, convId)) ? asAnswer(text) : text],
-                before,
-              ),
+              now: restrictionsIn([asked ? asAnswer(text) : text], before),
+              asked,
+              allergyOpen: await allergyStillOpen(tx, userId, lines),
               lines: lines.filter((l) => l.role === 'assistant').map((l) => l.text),
               last: lines.at(-1)?.role === 'assistant' ? lines.at(-1)!.text : '',
             };
@@ -575,10 +645,34 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
   return app;
 }
 
+/** what preview_order says it checked every dish against */
+type Applied = { diet: Diet; allergens: string[] };
+
+/**
+ * Open in this conversation, or, as all of a person's conversations share one cart, the last time it was asked in any of them.
+ * Read from the stored messages, never from the model.
+ */
+async function allergyStillOpen(
+  tx: Tx,
+  userId: string,
+  lines: Awaited<ReturnType<typeof plainLines>>,
+): Promise<boolean> {
+  const at = lines.findLastIndex((l) => l.role === 'assistant' && l.text === allergyQuestion);
+  const answered = (l: { role: string; text: string; asked: boolean }) =>
+    l.role === 'user' && answersAllergy(l.text, l.asked);
+  if (at >= 0 && !lines.slice(at + 1).some(answered)) return true;
+  const since = await textsSinceQuestion(tx, userId, [allergyQuestion]);
+  return !!since && !since.some((t) => answersAllergy(t, true));
+}
+
 /** What the person stated in this conversation, before this message and with it. */
 interface Said {
   before: Restrictions;
   now: Restrictions;
+  /** the assistant's last words were a question about allergies */
+  asked: boolean;
+  /** the server asked which food an allergy is about, and has no answer yet */
+  allergyOpen: boolean;
   /** the server's own lines, and the very last line if it is one */
   lines: string[];
   last: string;

@@ -326,6 +326,7 @@ export async function previewOrder(
         );
       const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
       const b = st.budget;
+      const overBy = b.needs_over_budget_ok ? st.total - st.user.budget_inr! : null;
       const items = st.lines.map((l) => ({
         dish_id: l.dish_id,
         name: sanitizeText(l.name).safe,
@@ -377,15 +378,13 @@ export async function previewOrder(
           eta_minutes: st.eta.eta_minutes,
           eta_basis: st.eta.eta_basis as unknown as Record<string, unknown>,
           requires_over_budget_confirmation: b.needs_over_budget_ok,
+          over_budget_by_inr: overBy,
+          applied_restrictions: { diet: st.profile.diet, allergens: st.profile.allergens },
+          allergens_in_cart: [...new Set(st.lines.flatMap((l) => l.allergens_present))].sort(),
           requires_high_value_confirmation: b.needs_high_value_ok,
           high_value_threshold_inr: b.high_value_threshold_inr,
           cap_change: capChange,
-          next_step: nextStep(
-            st.total,
-            b.needs_over_budget_ok,
-            b.needs_high_value_ok,
-            b.high_value_threshold_inr,
-          ),
+          next_step: nextStep(st.total, overBy, b.needs_high_value_ok, b.high_value_threshold_inr),
           cart: view,
           untrusted: true as const,
           untrusted_fields: ['cart.items[].name'],
@@ -412,16 +411,16 @@ export async function previewOrder(
 
 function nextStep(
   total: number,
-  overBudget: boolean,
+  overBy: number | null,
   highValue: boolean,
   threshold: number,
 ): string {
   const inr = `₹${total}`;
-  let s = `Show the user the items, the ${inr} total, the delivery time and the delivery address, and wait for their explicit yes. Then call place_order with this confirmation_id`;
+  let s = `Show the user the items, the ${inr} total, the delivery time, the delivery address, the allergies and diet applied and the known allergens in the cart, and wait for their explicit yes. Then call place_order with this confirmation_id`;
   const flags: string[] = [];
-  if (overBudget)
+  if (overBy !== null)
     flags.push(
-      `confirm_over_budget=true (this order's cap is above their profile budget; only after they confirm the ${inr} total)`,
+      `confirm_over_budget=true (the total is ₹${overBy} above their profile budget; tell them that amount, and only after they confirm the ${inr} total)`,
     );
   if (highValue)
     flags.push(

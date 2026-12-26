@@ -148,14 +148,14 @@ const TO_KNOWN = new RegExp(
   'g',
 );
 const WITHOUT = new RegExp(
-  `(?:\\b(?:no|zero|without|bina|minus|avoid(?:s|ing)?|exclud(?:e|es|ing)|leave out|skip|hold|banned|forbids?|forbade|not allowed(?! to\\b)|stay(?:ing)? (?:away from|off)|hates?|dislikes?|nothing with|other than|` +
+  `(?:\\b(?:no|zero|without|bina|minus|avoid(?:s|ing)?|exclud(?:e|es|ing)|leave out|skip|hold|banned|forbids?|forbade|not allowed(?! to\\b)|stay(?:ing)? (?:away from|off)|hates?|dislikes?|nothing (?:with|containing|having|that (?:has|contains)|made (?:with|of|from))|(?:i'm|i am|im|we're|we are|(?:he|she|they)(?:'s|'re| is| are)|gone|been) off|other than|` +
     `(?:any(?:thing)?|any (?:dish|food)|everything|all) (?:but|except)|${NEG}(?: (?:\\p{L}+ly|even|ever))? ${EATS})|(?<!why )\\bnot)` +
-    `(?: (?:any|the|a))?(?: (?:anything|something|foods?|dish(?:es)?|items?|stuff|things?|products?|it) (?:with|containing|having|made (?:with|of|from)|that (?:has|have|contains?)))?(?= )`,
+    `(?: (?:any|the|a))?(?: (?:traces?|hints?|bits?) of)?(?: (?:anything|something|foods?|dish(?:es)?|items?|stuff|things?|products?|it) (?:with|containing|having|made (?:with|of|from)|that (?:has|have|contains?)))?(?= )`,
   'gu',
 );
 /** "I break out when I eat eggs" */
 const HARM =
-  /\b(?:anaphyla\w*|break(?:s)? out|hives|rash(?:es)?|sick|ill|swell\w*|itch\w*|vomit\w*|throw(?:s)? up|reacts?|reactions?|hospital\w*|die|pain|chok\w*|breath\w*|cramps?|nause\w*|faint)\b/;
+  /\b(?:anaphyla\w*|break(?:s)? out|hives|rash(?:es)?|sick|ill|swell\w*|itch\w*|vomit\w*|throw(?:s)? up|reacts?|reactions?|hospital\w*|die|pain|chok\w*|breath\w*|cramps?|nause\w*|faint|throat|er|icu|emergency)\b/;
 /**
  * Words of a bad reaction, or an "allergic" too misspelled for the patterns. A sentence with one of them in which no pattern found
  * anything restricts every allergen it names: how people describe a reaction has no fixed form.
@@ -165,7 +165,7 @@ const ALARM = new RegExp(
     `\\b(?:(?!${ALLERGIC}|${ALLERGY})[ae]l+(?=\\p{L}*r)\\p{L}{0,2}[gj]\\p{L}*|anaphyla\\p{L}*|epi[- ]?pens?|hives|rash(?:es)?|swell\\p{L}*|swollen|wheez\\p{L}*|(?:red|itchy) (?:patches|spots|bumps)|itch\\p{L}*|react(?:s|ed|ions?)?|chok(?:e|es|ed|ing)|breath\\p{L}*|faint(?:s|ed|ing)?|intoleran\\p{L}*|allergens? (?:for|to) (?:me|my|us|him|her)|admitted|hospitali[sz]ed|emergency|icu|ambulance|(?:stop|stopped|quit|gave up|give up) (?:eating|having|drinking|taking)|injections?|adrenalin\\p{L}*|epinephrine|antihistamines?)\\b`,
     // the doctor's orders
     '\\b(?:doc|doctor|dr|physician|\\p{L}+ologist|allergist|pa?ediatrician|dieti[ct]ian|nutritionist) (?:ne|has|had|says?|said|told|tells|advis\\p{L}*|ask(?:s|ed)|warn(?:s|ed)|forb\\p{L}*|stopped|banned)\\b|\\bband kar\\p{L}*',
-    '(?:=|\\bmeans?|\\bmatlab) ?(?:the )?hospital\\b|\\bhospital (?:for (?:me|him|her|us)|(?:le )?(?:jaa?n[aei]|ga[yi]\\p{L}*|chal[aei]|p[ao]hu\\p{L}*))\\b|\\b(?:end(?:s|ed)? up|land(?:s|ed)?|went|goes?|rushed)\\b.{0,20}\\bhospital',
+    '(?:=|\\bmeans?|\\bmatlab) ?(?:the )?hospital\\b|\\bhospital (?:for (?:me|him|her|us)|(?:le )?(?:jaa?n[aei]|ga[yi]\\p{L}*|chal[aei]|p[ao]hu\\p{L}*))\\b|\\b(?:end(?:s|ed)? up|land(?:s|ed)?|went|goes?|rushed)\\b.{0,20}\\b(?:hospital|er|icu|clinic)\\b|\\bthroat (?:clos|tight|swell)\\p{L}*',
     // Hinglish: breath, swelling, itching, vomiting, trouble, "does not suit", "cannot digest", "is forbidden"
     '\\b(?:saa?ns|soo?j\\p{L}*|khuj\\p{L}*|ulti(?:yaa?n?)?|dikkat|takl[ie]+f|daane|bimaa?r|beemaa?r|parhez|pareshani|se (?:\\p{L}+ )?(?:problem|issue) (?:ho\\p{L}*|hai|h|aa?t[aei])|(?:suit|hazam|hajam|pacht[aei]) (?:nahi|nahin|nhi|na)|(?:nahi|nahin|nhi) (?:suit|pacht[aei])|mana (?:hai|h|kiya))\\b',
   ].join('|'),
@@ -177,7 +177,7 @@ const WHEN_EATEN =
   /\b(?:if|when|whenever|after|every ?time|each time) (?:(?:i|we|he|she|they|you|my \p{L}+) (?:eats?|ha(?:s|ve)|drinks?|takes?|touch(?:es)?)|eating|having|drinking|there(?:'s| is| are)|it (?:has|contains))\b/gu;
 const BEFORE_ANY = new RegExp(`\\b(?:${ALLERGY}|intoleran(?:t|ce))\\b(?! ?(?:to|against|:))`, 'g');
 const BEFORE_KNOWN = new RegExp(
-  `\\b(?:${ALLERGIC}(?! to)|free|(?:nahi|nahin|nhi|na|mat)\\b(?! (?:hai|hain|h)\\b)|ke bina|se (?:hai|h)|(?:is|are) (?:a |an )?(?:strict )?(?:no[- ]?go|off[- ]?limits?|not allowed|forbidden)|(?:(?:can|could|will|would|may|might) )?(?:sends?|puts?|lands?) (?:me|us|him|her|them|my)|(?:(?:can|could|will|would|may|might) )?(?:makes?|gives?|triggers?|causes?|kills?|upsets?) (?:me|us|him|her|them|my)|(?:doesn'?t|does not|don'?t|do not) (?:suit|agree with)|(?:is|are) (?:bad|dangerous|deadly|poison|harmful|(?:a |an )?(?:problem|issue|trigger)) (?:for|to))\\b`,
+  `\\b(?:${ALLERGIC}(?! to)|free|(?:nahi|nahin|nhi|na|mat)\\b(?! (?:hai|hain|h)\\b)|ke bina|se (?:hai|h)|(?:is|are) (?:a |an )?(?:strict )?(?:no[- ]?go|off[- ]?limits?|not allowed|forbidden)|(?:(?:can|could|will|would|may|might) )?(?:sends?|puts?|lands?) (?:me|us|him|her|them|my)|(?:(?:can|could|will|would|may|might) )?(?:makes?|gives?|triggers?|causes?|kills?|upsets?) (?:me|us|him|her|them|my)|(?:doesn'?t|does not|don'?t|do not) (?:suit|agree with)|(?:is|are) (?:bad|dangerous|deadly|poison|harmful|(?:a |an )?(?:(?:very )?(?:big|huge|serious|major|real) )?(?:problem|issue|trigger)) (?:for|to))\\b`,
   'g',
 );
 const ALLERGIC_TO_WHAT = new RegExp(
@@ -431,7 +431,7 @@ const ALSO = words(
 );
 /** words of an answer that names no food: a one-word answer that is none of these is a food nobody knows, and blocks every dish */
 const NOT_A_FOOD = words(
-  'yes yeah yep yup haan han ha ji hi hey hello sure fine good great cool nice right correct maybe perhaps think guess actually well um umm hmm oh okay alright done skip next continue proceed approve cancel yet idea nobody everyone myself self son daughter wife husband mother father mom dad mummy papa kid kids child friend guest me spicy mild sweet hot cold tasty healthy light heavy cheap best chinese indian italian mughlai punjabi bengali north south street breakfast lunch dinner snack snacks dessert drinks starter starters surprise chicken mutton biryani dosa idli vada rice noodles roll curry dal roti naan paratha thali upma khichdi salad pizza burger pasta sandwich chai coffee veg vegan jain vegetarian nonveg non-veg eggetarian',
+  'profile account saved confirm confirmed later stop yes yeah yep yup haan han ha ji hi hey hello sure fine good great cool nice right correct maybe perhaps think guess actually well um umm hmm oh okay alright done skip next continue proceed approve cancel yet idea nobody everyone myself self son daughter wife husband mother father mom dad mummy papa kid kids child friend guest me spicy mild sweet hot cold tasty healthy light heavy cheap best chinese indian italian mughlai punjabi bengali north south street breakfast lunch dinner snack snacks dessert drinks starter starters surprise chicken mutton biryani dosa idli vada rice noodles roll curry dal roti naan paratha thali upma khichdi salad pizza burger pasta sandwich chai coffee veg vegan jain vegetarian nonveg non-veg eggetarian',
 );
 const NEGATIVE = /n't\b|\b(?:not|dont|no|none|never|nahi|nahin|nhi|nai|without)\b/;
 /** the answer is "no", or it is not an answer any more but a request */
@@ -463,7 +463,7 @@ export function asAnswer(text: string): string {
         foods.push(food.text);
     }
   }
-  if (!foods.length && until < 0 && !NEGATIVE.test(said)) {
+  if (!foods.length && until < 0 && !NEGATIVE.test(said) && !readApproval(text)) {
     // one word each: "strawberries", "yes, mango and papaya"; two words together may be a dish ("onion rings")
     const each = said
       .replace(/^(?:(?:yes|yeah|yep|haan|ji|ok|okay|only|just)\b[ ,]*)+/, '')
@@ -519,6 +519,68 @@ export function describe(r: Restrictions): string {
     .filter(Boolean)
     .join('; ');
 }
+/**
+ * What every preview says, on the card and in the reply, in the server's words. `applied` and `inCart` are what preview_order
+ * itself checked and found; `profile` only tells which part is saved.
+ */
+export function safetyText(
+  applied: { diet: Diet; allergens: string[] },
+  profile: { diet: Diet; allergens: string[] },
+  inCart: readonly string[],
+): string {
+  const isSaved = applied.diet === profile.diet;
+  const part = (saved: boolean) =>
+    describe({
+      allergens: applied.allergens.filter((a) => profile.allergens.includes(a) === saved),
+      ...(isSaved === saved ? { diet: applied.diet } : {}),
+    });
+  const parts = [
+    part(true) && `${part(true)} (saved on your profile)`,
+    part(false) && `${part(false)} (from this chat)`,
+  ].filter(Boolean);
+  const checked = parts.length
+    ? `Allergies and diet applied to this order: ${parts.join('; ')}.`
+    : 'No allergies or diet are applied to this order. To add one, tell me here, for example "I am allergic to peanuts", or save it on your profile.';
+  const found = inCart.length
+    ? `Known allergens in your cart: ${inCart.map((a) => a.replace(/_/g, ' ')).join(', ')}.`
+    : 'No known allergens are listed for your cart, but that does not prove it is free of them.';
+  return `${checked} ${found}`;
+}
+
+/** Asked when somebody speaks of an allergy and no food was understood. Nothing is previewed or ordered until it is answered. */
+export const allergyQuestion =
+  'Which food are you allergic to? I will not place an order until I know. Name the food, or say "no food allergy".';
+/** a bare "no" does not say which question it answers, so it is no answer to this one */
+const NO_FOOD_ALLERGY = new RegExp(
+  `^(?:(?:no|sorry|actually|oh)[ ,]+)*(?:none|nothing|kuch nahi|koi nahi|(?:i(?:'m| am) )?not allergic(?: to (?:anything|any foods?))?|(?:i )?(?:have )?(?:no|(?:don'?t|do not) have (?:any|an|a)|koi)(?: known)?(?: food)? ${ALLERGY}(?: nahi(?: hai)?)?)(?: at all| for me| thanks| thank you| please)*$`,
+);
+const saysNoFoodAllergy = (text: string): boolean => {
+  const said = text.toLowerCase().replace(/[’‘]/g, "'");
+  return [said, said.split(/[.,;!]/)[0]!].some((s) =>
+    NO_FOOD_ALLERGY.test(s.replace(/[.,;!\s]+$/, '').trim()),
+  );
+};
+/** Does this message, sent while the question is open, answer it? "Not eggs" does not: it says what it is not. */
+export const answersAllergy = (text: string, asked: boolean): boolean =>
+  readRestrictions(asked ? asAnswer(text) : text).allergens.length > 0 ||
+  (asked && saysNoFoodAllergy(text)) ||
+  (!asked && saysNoFoodAllergy(text) && new RegExp(ALLERGY).test(plain(text)));
+/** Speaks of an allergy, and neither names a food nor denies one. */
+export function namesNoFood(text: string): boolean {
+  // "I'm not allergic but my kid is"
+  if (
+    new RegExp(`${ALLERG}.*\\bbut\\b.*\\b(?:is|are|has|does)$`).test(
+      plain(text).replace(/[.! ]+$/, ''),
+    )
+  )
+    return readRestrictions(text).allergens.length === 0;
+  const r = readRestrictions(text);
+  if (r.allergens.length || r.denied.length || saysNoFoodAllergy(text)) return false;
+  return plain(text)
+    .split(/[.;!?\n]/)
+    .some((s) => ALLERGIC_TO_WHAT.test(withoutDenials(s, [], () => undefined)));
+}
+
 export const appliedText = (r: Restrictions): string => `From now on in this chat: ${describe(r)}.`;
 const ASK_TO_SAVE =
   'New chats and other apps connected to your account are not covered until it is on your profile. Shall I save it to your profile? Say "save it" or "don\'t save". If I got it wrong, say "remove the chat restrictions".';

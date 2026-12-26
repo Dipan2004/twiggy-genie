@@ -105,6 +105,12 @@ describe('the preview card says which limit applied (A75)', () => {
     show(x);
     expect(screen.getByText(text)).toBeTruthy();
   });
+  it('shows the allergies and diet applied above Approve (T5)', () => {
+    show({ safety: 'No allergies or diet are applied to this order.' });
+    const line = screen.getByText(/No allergies or diet are applied/);
+    const approve = screen.getByRole('button', { name: /approve/i });
+    expect(line.compareDocumentPosition(approve)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
   it('a card stored before limits were recorded claims nothing', () => {
     show({});
     expect(screen.queryByText(/limit/i)).toBeNull();

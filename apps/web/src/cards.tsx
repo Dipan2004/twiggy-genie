@@ -1,4 +1,4 @@
-import { Clock, MapPin, Plus, Wallet } from 'lucide-react';
+import { Clock, MapPin, Plus, ShieldAlert, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   api,
@@ -137,6 +137,11 @@ export function PreviewCardView({
       <p className="meta-line">
         <Clock size={16} strokeWidth={1.5} aria-hidden /> About {formatEta(card.eta_minutes)}
       </p>
+      {card.safety && (
+        <p className="meta-line safety">
+          <ShieldAlert size={16} strokeWidth={1.5} aria-hidden /> {card.safety}
+        </p>
+      )}
       {live && card.needs_over_budget_ack && (
         <label className="check">
           <input type="checkbox" checked={over} onChange={(e) => setOver(e.target.checked)} /> I

@@ -78,6 +78,8 @@ export interface PreviewCard {
   /** only with needs_over_budget_ack; absent on cards stored earlier */
   over_budget_by_inr?: number;
   needs_high_value_ack: boolean;
+  /** the allergies and diet applied and the known allergens in the cart, in the server's words; absent on cards stored earlier */
+  safety?: string;
 }
 export interface OrderCard {
   kind: 'order';

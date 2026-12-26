@@ -154,6 +154,15 @@ export const previewOrderOut = z.strictObject({
   eta_minutes: z.number().int(),
   eta_basis: etaBasis,
   requires_over_budget_confirmation: z.boolean(),
+  /** How far the total is above the SAVED budget; null when it is not (or none is saved). */
+  over_budget_by_inr: z.number().int().positive().nullable(),
+  /** What every dish was checked against: the profile, tightened by what this token carries. */
+  applied_restrictions: z.strictObject({ diet: z.string(), allergens: z.array(z.string()) }),
+  allergens_in_cart: z
+    .array(z.string())
+    .describe(
+      'Allergens known to be in the dishes of this cart. An empty list does not prove that they are free of allergens.',
+    ),
   requires_high_value_confirmation: z.boolean(),
   high_value_threshold_inr: z.number().int(),
   /** What this call did to the order cap when max_total_inr was given (null when it was not). */
