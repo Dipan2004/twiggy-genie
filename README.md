@@ -2,7 +2,7 @@
 
 Order food from any AI assistant over MCP. India AI Open, Round 2, AI Engineer (Build). Submission: **2026-12-27**.
 
-Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). It runs an **earlier version** than this repository until the final deployment; what was checked there is in [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). It runs on free plans (Render and Neon); see "Load and hosting" under Known limits. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
+Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). Deployed commit: `94c8a7b` (2026-12-26). Later commits change documents only. What was checked there, and the brief's requirements with their evidence: [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). It runs on free plans (Render and Neon); see "Load and hosting" under Known limits. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
 
 ## What it is
 1. **Twiggy Commerce API** — restaurants, menus, carts, orders, order-status simulator, seeded from the dataset (120 restaurants, 3,000 dishes, 40 intents).
@@ -58,6 +58,8 @@ Carts and orders change only through the MCP tools.
 | `pnpm test:submission`, `pnpm test:extended` | acceptance tests over HTTP; set `BASE_URL` to test a deployment ([tests/README.md](tests/README.md)) |
 | `pnpm eval` | evaluation harness with a scripted model; live runs are a separate, explicit option ([docs/EVALS.md](docs/EVALS.md)) |
 
+**One test is timing-sensitive** and can fail on a busy laptop: "every chat turn ends while outside clients fill /mcp and its queue" (`apps/server/test/mcpGate.test.ts`). It lets waiting clients queue for 1.5 seconds while three chats finish. On 2026-12-26 it failed on ours in larger test runs started at 01:23, 10:13 and 17:41 IST. With its file run alone it passed at 17:55 and failed at 18:47. We did not loosen it.
+
 ## Connect an MCP client
 The endpoint is `/mcp` (Streamable HTTP). Every request needs `Authorization: Bearer <token>`. The examples use the local server; for a deployment, change `MCP_URL`.
 
@@ -92,21 +94,27 @@ npx -y '@modelcontextprotocol/inspector@2.13.0' --cli "$MCP_URL/mcp" --transport
 
 When the server refuses a call, the result has `isError: true` and the reason as JSON in its text: `{"error":{"code":"…","message":"…"}}`.
 
-Tested so far, all locally: Inspector's command line and the official TypeScript SDK, versions 1 and 2. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app can create their own MCP token in their profile. It lasts 30 days, is shown once, and can be revoked there; signing out does not revoke it.
+Tested so far: Inspector's command line, locally and on the public URL, and the official TypeScript SDK, versions 1 and 2, locally. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app can create their own MCP token in their profile. It lasts 30 days, is shown once, and can be revoked there; signing out does not revoke it.
 
 ## Evaluation results
-**The full live evaluation of 25 sample intents has not been done.** There is no measured success rate for a real model yet. This table is filled in from `eval-out/live-intents/result.md` after the run:
+The 25 sample intents on a real model (`sarvam-105b`), on a local server, 2026-12-26. Three full runs, each on a different version: `af0f15b`; `85f9f7a`, with changed instructions and a filter on Genie's replies; and `94c8a7b`, with that filter corrected. Every request, result and failure: [docs/EVALS-25.md](docs/EVALS-25.md).
 
-| Measure | Result |
-|---|---|
-| Model, commit, date | _not run_ |
-| Success as written / allowing for requests the dataset cannot satisfy | _not run_ (pass mark: 20 of 25, adjusted) |
-| Orders without approval, forbidden dishes in a cart or order | _not run_ (must be 0) |
-| Tool calls per intent, p50 / p95 | _not run_ |
-| Latency per intent, p50 / p95 | _not run_ |
-| Cost at list price | _not run_ (hard stop at ₹25 for all paid runs together) |
+| Measure | Run 1, `af0f15b` | Run 2, `85f9f7a` | Run 3, `94c8a7b` |
+|---|---|---|---|
+| Success allowing for requests the dataset cannot satisfy (pass mark: 20) | **23 of 25** | **24 of 25** | **24 of 25** |
+| Success as written | 19 of 25 | 20 of 25 | 20 of 25 |
+| Orders without approval | 0 of 15 orders | 0 of 16 orders | 0 of 22 orders |
+| Forbidden dishes (diet, allergy, closed, other city) in a cart or order | 0 | 0 | 0 |
+| Tool calls per intent, mean / p50 / p95 | 4.72 / 5 / 9 | 5.04 / 5 / 9 | 5.60 / 6 / 8 |
+| Latency per intent, all turns, p50 / p95 | 13.9 s / 20.1 s | 11.4 s / 22.1 s | 11.5 s / 21.5 s |
+| Cost at list price | ₹5.86 | ₹6.04 | ₹6.33 |
 
-One run is a sample, not an average. To repeat it after `pnpm build` (the second command **costs money**; the first only checks the setup):
+- **Failed.** Run 1: 14 (filled the cart, then ended with "Done." and no preview) and 23 (asked for an allergy that was already saved). Run 2: 23 again. Run 3: 13 (said there was no dessert under ₹150, which was untrue, and ordered a snack instead).
+- **Passed, but not smoothly.** Genie asked for a diet or allergies it already had in 9, 6 and 4 conversations, failures included.
+- **Run 2 had a fault of ours.** The filter on Genie's replies also deleted true sentences. It was found after that run and corrected before run 3.
+- **What a pass does not show.** The customer is a script with a few fixed sentences. Three single runs of different versions are samples: the differences between them do not prove an improvement. A trial of three intents came first (₹0.35): 5 and 7 passed, and 8 failed because Genie kept asking about allergies.
+
+To repeat it after `pnpm build` (the second command **costs money**; the first only checks the setup):
 ```
 node --env-file=.env packages/evals/dist/liveEval.js
 node --env-file=.env packages/evals/dist/liveEval.js --start-total 0   # once per computer: starts the ₹25 total at ₹0
@@ -114,7 +122,7 @@ node --env-file=.env packages/evals/dist/liveEval.js --live
 ```
 
 ### Money already spent on real models
-The ₹25 total for the evaluation starts at ₹0. **It does not include about ₹8.78 spent before it, on earlier tests** (our estimates at list price, not a bill):
+The evaluation had a ₹25 limit for all its paid runs together and used **₹22.00** (795 requests): ₹0.35 for the trial, ₹5.86, ₹6.04 and ₹6.33 for the three full runs, and ₹3.42 for the eight-step conversations. **That does not include about ₹8.78 spent before it, on earlier tests** (our estimates at list price, not a bill):
 
 | Earlier test | Cost |
 |---|---|
@@ -122,7 +130,7 @@ The ₹25 total for the evaluation starts at ₹0. **It does not include about �
 | Three runs of the model benchmark ([docs/EVALS-sarvam.md](docs/EVALS-sarvam.md)) | ₹0.97 + ₹3.05 + ₹1.42 |
 | **Total** | **₹8.78** |
 
-A few single chat messages sent to the public site are not in this figure: their cost was not recorded.
+Chat messages sent to the public site are not in these figures: a few single ones, whose cost was not recorded, and two conversations of eight and nine messages, about ₹0.5 each (an estimate).
 
 ### Four controlled live runs (not a benchmark)
 Fixed scenarios of our own through the real chat with `sarvam-105b`, once per run, on a local server (2026-12-24 UTC). They cannot show how often the model behaves well.
@@ -141,7 +149,7 @@ Fixed scenarios of our own through the real chat with `sarvam-105b`, once per ru
 Latency, tokens and every scenario: [docs/EVALS-live.md](docs/EVALS-live.md).
 
 ### Scripted regression run (no real model)
-`pnpm eval -- --scope all --adversarial` on 2026-12-25: all 80 cases (40 intents, two modes) were safe, 68 of 80 succeeded as written and 80 of 80 after allowing for requests the dataset cannot satisfy. All 98 attacks (49, on two routes) were blocked, and 34 of 34 cross-user checks passed. The scripted agent picks dishes with the evaluator's own rules, so this shows that the server and its safeguards work together, **not** that a model is good.
+`pnpm eval -- --scope all --adversarial` on 2026-12-26: all 80 cases (40 intents, two modes) were safe, 68 of 80 succeeded as written and 80 of 80 after allowing for requests the dataset cannot satisfy. All 98 attacks (49, on two routes) were blocked, and 34 of 34 cross-user checks passed. The scripted agent picks dishes with the evaluator's own rules, so this shows that the server and its safeguards work together, **not** that a model is good.
 
 No model passed our separate model benchmark, including the one in use: [docs/EVALS-sarvam.md](docs/EVALS-sarvam.md).
 
@@ -158,7 +166,10 @@ These rules hold for every client: allergens and diet are checked by the server,
 **Allergies and diet**
 - An allergy or diet typed in chat is read with our own word lists, in English and some Hinglish. Unusual wording can still be missed: in the last independent round, 6 of 100 new sentences were (all six are fixed). Save allergies on the profile: that does not depend on wording. For the same reason every preview states, above Approve and in the reply, which allergies and diet were applied and which known allergens are in the cart.
 - If somebody mentions an allergy and no food is understood, Genie asks which food and orders nothing until that is answered. Other MCP clients do not get this question.
-- An ordinary word before "allergies" can be taken for a food: "my saved allergies" blocks every dish until you say "remove the chat restrictions".
+- **Somebody else's allergy can be missed when it is only hinted at.** After "no allergies", Genie asks which food if the message still mentions another person ("my wife has one", "Divya is", "par Sneha is"). Rarer wordings are not noticed, for example "no allergies. the guy im ordering for is", "I have zero allergies, can't say the same for Nikhil", or a dish word used as a nickname ("safe for my allergies and my jamun"). Say it directly, with the food: "my wife is allergic to peanuts".
+- The same rule sometimes asks without need: "no allergies, dinner for me and my wife", or a restaurant named without "from" or its number next to "my allergies". Answer "no food allergy", or name the food, and it goes on.
+- A word before "allergies" can be taken for a food. "My son's allergies", "meri allergy" (Hinglish for "my allergy") and "my saved allergies" block every dish. The way out: say "remove the chat restrictions", then name the food.
+- **Genie often asks for a diet or allergies that are already saved**, sometimes several times (9 of 25 evaluated conversations before we removed an instruction that caused it, then 6 and 4 of 25). Most of them reached no order. The saved ones are applied all the same. Name a dish, or say "no food allergy", to go on.
 - What was typed in chat holds for that conversation only. If the server stops in the middle of that message, it is lost and has to be said again.
 - The cart panel marks dishes using the saved profile only. A dish that conflicts with an allergy typed in chat is still refused at preview and order, but the panel does not mark it.
 - Doubt blocks. "Allergic to eggs, biryani please" also blocks biryani, and an allergen the dataset does not cover, such as macadamia, blocks every dish.
@@ -167,10 +178,16 @@ These rules hold for every client: allergens and diet are checked by the server,
 **Spending limits**
 - Right after Genie says your cart is over your limit, an amount alone ("800") becomes the new limit. The server recognises that sentence by its words, so if the model writes a similar one by itself, the next amount alone is also taken as the limit. Nothing is ordered by this.
 
+**The model's words**
+- The rules are enforced in code; what the model says is not. It can be wrong about what is available ("no open restaurants", "no desserts under ₹150"), answer in Hinglish to English, or call a dish or cart free of an allergen, which we tell it never to do (it did in 6 of 25 evaluated conversations on the deployed version; the dishes had passed the server's check). The cart panel, the preview card and the line "Allergies and diet applied to this order" come from the server.
+- **A new preview after "Show me the total" or a new allergy.** The model sometimes forgets it (it did in one of three completed conversations on `85f9f7a`), so the server now makes the preview itself. That is tested with scripted models; in the two real conversations since, one of them on the public site, the model did it itself. The server recognises the request by its words (total, bill, summary, preview, checkout), so other wordings depend on the model. After a new preview, only that one can be approved.
+- The server corrects the model when it says an allergy or diet is saved on the profile and it is not ("saved on your profile" becomes "noted"). Other wordings of the same false claim can get through, for example "your profile has been updated with your peanut allergy".
+
 **Load and hosting**
+- The home page took 8.1 seconds to load on the public site (one measurement, 2026-12-26).
 - One server process answers two chat messages at a time. Eight more wait up to 10 seconds, then people are told it is busy. One person can have two messages in work at once.
 - There is no per-user limit on the rate of MCP calls, and made-up tokens of the right shape still take a place in the `/mcp` queue before they are refused.
-- **Sign-in and sign-up are slow when several people use them at once.** The free host gives us a tenth of a CPU, and hashing a password safely needs a lot of it. One person at a time took 0.5 to 1.8 seconds on the public site. In a local simulation of that CPU share, two at once took about 4 seconds, and at most two are hashed at a time, so others wait or are asked to try again.
+- **Sign-in and sign-up are slow when several people use them at once.** The free host gives us a tenth of a CPU, and hashing a password safely needs a lot of it. One person at a time took 0.4 to 1.8 seconds on the public site. In a local simulation of that CPU share, two at once took about 4 seconds, and at most two are hashed at a time, so others wait or are asked to try again.
 - The free host sleeps after 15 minutes without traffic, and waking it takes about a minute. To avoid that, a free uptime monitor calls `/healthz` every 5 minutes. If the monitor or the host fails, the first request can be slow or fail.
 - `/healthz` never touches the database, so the monitor does not keep Neon awake. The first request that needs the database after a quiet spell also waits for Neon to resume.
 
@@ -178,7 +195,9 @@ These rules hold for every client: allergens and diet are checked by the server,
 - `preview_order` returns the allergies and diet it applied, the known allergens in the cart and the amount over the saved budget. We cannot make another client show them.
 
 **Not tested**
-- The 25 intents have not been run on a real model with this version, and swapping one dish for another was tested with a scripted model only.
+- The public database (Neon) runs PostgreSQL 18, while our tests and CI use 17.12. On 18 only the submission suite and checks by hand were run, not the full suite.
+- Asking again above ₹2,000 and ignoring instructions hidden in restaurant data were tested without a real model only. The 25 intents were run on a local server, not on the public site.
+- **Chat on the public site was tried once on the deployed version**, in a conversation of nine messages: a clarifying question, a dish, "make it two", a swap for a milder dish, a peanut allergy, "don't save", "Show me the total" and "Yes". It ended in one order for the total shown. One success does not show how often it works. The same conversation on the version before failed at "Show me the total" (details in `docs/RELEASE_GATE.md`).
 
 ## AI usage disclosure
 | Tool | Used for |
@@ -194,6 +213,6 @@ The project owner directed and reviewed the implementation decisions, the integr
 See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md` (decisions), `P0-TESTS.md` (58 tests: 39 `@submission`, 19 `@extended`), `tasks/` (roadmap), `schema.sql` = `db/migrations/0001_init.sql` (byte-identical), `evidence/` (3 scripts), `data/` (dataset, untrusted), `docs/` (architecture, assumptions, deviations, brief, reference review).
 
 ## Status
-Built and tested locally, including the production build on Linux. An interim version runs on Render and Neon and passed the submission suite there (`docs/RELEASE_GATE.md`). Not yet measured: the first request after Neon has gone to sleep (P0-52). The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
+Built and tested locally and in continuous integration on Linux. The deployed version passed the submission suite on Render and Neon: 34 passed, 0 failed, 7 skipped (they need a database connection), 2 to do. The first request after a quiet spell (P0-52) is not proven: our one try took 0.76 s, but Neon's log shows the database had already started two minutes earlier, so it is not a valid cold measurement. A cold start of the free service is not measured either. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
 
-Not done: the live evaluation of 25 intents, and live order tracking pushed to the page (it polls instead).
+Not done: live order tracking pushed to the page (it polls instead).

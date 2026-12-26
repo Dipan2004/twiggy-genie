@@ -2,7 +2,7 @@
 
 One Node process serves the API, `/mcp` and the web app. PostgreSQL is hosted by Neon. The service is described in [`render.yaml`](../render.yaml).
 
-**Status (2026-12-25): an interim version (`6d0f1d2`) runs at https://twiggy-genie-9p61.onrender.com; results are in [`RELEASE_GATE.md`](RELEASE_GATE.md).** Before that, the build and start commands were run on a clean Linux machine (Ubuntu, WSL) with PostgreSQL 17, and the acceptance suites passed against that process. The cold start (step 7) has not been measured.
+**Status (2026-12-26): `94c8a7b` runs at https://twiggy-genie-9p61.onrender.com; results are in [`RELEASE_GATE.md`](RELEASE_GATE.md). Neon runs PostgreSQL 18; the tests and CI use 17.12 (U2 in [`ASSUMPTIONS.md`](ASSUMPTIONS.md)).** Before that, the build and start commands were run on a clean Linux machine (Ubuntu, WSL) with PostgreSQL 17, and the acceptance suites passed against that process. A cold start of the free service has not been measured; step 7 measures something else.
 
 ## What the host needs
 | Item | Value |
