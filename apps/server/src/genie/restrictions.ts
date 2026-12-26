@@ -637,9 +637,41 @@ const OWN = new RegExp(
 );
 /** Speaks of the person's own allergies without stating one. */
 export const ownAllergies = (message: string): boolean => plain(message).search(OWN) >= 0;
-/** "No allergies. My wife has one", "... though my kid does", "... meri wife ko hai". */
-const SOMEBODY_HAS =
-  /(?:^|[.,;!?\n]|\b(?:but|and|though|although|while)\b)(?! *(?:i|it|that|this|what|whatever|which|how|show|tell|see|order|get)\b)[^.,;!?\n]*\b(?:(?:has|have|does|do|is|are)(?: (?:one|some|it|them|any|a few|many|several))?|ko hai)(?: though| too| also)*(?= *(?:[.,;!?\n]|$))/;
+/** Another person, in a message about allergies. Names are not here; SOMEBODY_HAS finds those. */
+const PERSON =
+  "(?:(?:wife|husband|hubby|hubs|spouse|missus|partner|fianc[eé]e?|girlfriend|boyfriend|gf|bf|son|daughter|child|children|kid|kiddo|toddler|infant|baby(?! corn)|mom|mum|mommy|mummy|mother|dad|daddy|papa|father|parent|brother|sister|sis|sibling|twin|uncle|aunt|aunty|auntie|cousin|niece|nephew|grand(?:ma|pa|mother|father|son|daughter|child|children|kid|parent)|(?:mother|father|sister|brother)-in-law|in-law|friend|flatmate|roommate|room mate|housemate|colleague|co-?worker|teammate|boss|neighbou?r|guest|someone|somebody|everyone|everybody|others|biwi|patni|pati|be?ti|be?ta|bete|bachch?[aeio]n?|maa(?! ki dal)|bhai|be?hen|didi|dost|dadi|nani|ghar ?wal[aei]|family(?! (?:pack|size|combo|restaurant))|one of us|mehma+n)(?:'?s)?)";
+/** "nobody in my family has an allergy", "my wife has no allergies", "I'm not allergic to anything", "mujhe koi allergy nahi hai" */
+const DENIAL = new RegExp(
+  `(?:\\b(?:nobody|no one|none of (?:us|them))(?: (?:in|at) \\p{L}+(?: \\p{L}+)?)? (?:has|have|is) (?:(?:an?|any|food) )*(?:${ALLERGY}|${ALLERGIC}))|` +
+    `(?:\\b(?:(?:my|our|the|meri|mere|mera) )?${PERSON} )?(?:\\b(?:has|have|had|got|ko) )?(?:` +
+    `(?:\\b(?:no|zero|without|koi|not have|never had)|(?:don'?t|doesn'?t) have)(?: (?!${PERSON}\\b)\\p{L}+){0,3}? ${ALLERGY}(?: (?:nahi|nahin|nhi)(?: (?:hai|h))?)?|` +
+    `\\b(?:koi |food )*${ALLERGY} (?:nahi|nahin|nhi)(?: (?:hai|h))?|` +
+    `(?:\\bnot|n't) ${ALLERGIC})(?![\\p{L}])`,
+  'gu',
+);
+/** "Rahul has one", "Rahul does", "Rahul ko hai" */
+const NOT_SOMEBODY =
+  '(?:i|you|it|we|they|this|that|what|which|who|there|food|always|already|budget|mujhe|mujhko|humko|hume|yeh?|kya)';
+const SOMEBODY_HAS = new RegExp(
+  `(?:^|[^\\p{L}])(?!${NOT_SOMEBODY} )\\p{L}[\\p{L}'-]* (?:(?:has|have|got|gets) (?:one|some|it|them|several|many|a few|the same)(?! \\p{L}+ (?:dish|item|option))|(?:has|does|ko (?:hai|h|hoti))(?= *(?:[.,;!?()\\n]|$)))(?!\\p{L})`,
+  'u',
+);
+/** Somebody else in a message that speaks of an allergy: "I have no allergies my wife does". The ways to say it are endless, so any other person will do. */
+const somebodyElse = (message: string): boolean => {
+  const said = message
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[^\S\n]+/g, ' ');
+  if (!new RegExp(ALLERGY + '|' + ALLERGIC).test(said)) return false;
+  const rest = said.replace(DENIAL, ' . ');
+  return (
+    rest !== said &&
+    (new RegExp(`(?<!\\p{L})${PERSON}(?!\\p{L})`, 'u').test(rest) ||
+      rest
+        .split(/[.,;!?()\n]|\b(?:but|and|though|although|while|lekin|magar)\b/)
+        .some((c) => !/\b(?:what|which|whatever|if)\b/.test(c) && SOMEBODY_HAS.test(c)))
+  );
+};
 /** Speaks of an allergy, and neither names a food nor denies one. A mere mention of one's own is no such statement. */
 export function namesNoFood(message: string): boolean {
   const text = plain(message).replace(OWN, ' that ');
@@ -649,7 +681,7 @@ export function namesNoFood(message: string): boolean {
     return readRestrictions(message).allergens.length === 0;
   const r = readRestrictions(message);
   if (r.allergens.length) return false;
-  if (new RegExp(ALLERGY, 'i').test(message) && SOMEBODY_HAS.test(text)) return true;
+  if (somebodyElse(message)) return true;
   if (r.denied.length || saysNoFoodAllergy(message)) return false;
   if (more) return true;
   return text

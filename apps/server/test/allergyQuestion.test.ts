@@ -289,3 +289,52 @@ it.each([
   'No allergies. I have a budget of 300',
   'No food allergies. I am vegetarian',
 ])('nobody has one: %s', (t) => expect(namesNoFood(t)).toBe(false));
+
+/** The ways to say that somebody else has one are endless: after the denial is taken out, any other person left makes Genie ask. */
+it('"none for me" never hides somebody else, however it is said', () => {
+  const none = [
+    'no allergies',
+    'i dont have any allergies',
+    'im not allergic to anything',
+    'no nut allergy here',
+    'mujhe koi allergy nahi hai',
+  ];
+  const other = [
+    'my wife does',
+    'my dad has it',
+    'my flatmate has one',
+    'my wife has a bad one',
+    'my wife has one order dosa',
+    'my son gets them',
+    "it's my wife who does",
+    '(my wife has one)',
+    'there is one for my wife',
+    'my wife yes',
+    'mere bete ko h',
+    'papa ko h kuch',
+    'lekin wife ko',
+    'rahul has one',
+    'rahul ko hai',
+    'priya does',
+  ];
+  const silent = none
+    .flatMap((n) =>
+      other.flatMap((o) => [
+        `${n} ${o}`,
+        `${n}, ${o}`,
+        `${n}. ${o}`,
+        `${o}, ${n}`,
+        `${o} but ${n}`,
+      ]),
+    )
+    .filter((t) => !namesNoFood(t) && !readRestrictions(t).allergens.length);
+  expect(silent).toEqual([]);
+});
+it.each([
+  'no food allergy show me what you have',
+  'no allergies, pick the best one you have',
+  'no allergies is paneer tikka available, check if they do',
+  'I am not allergic to anything, my budget is what it is',
+  'my wife has no allergies',
+  'no food allergy, family pack please',
+])('nobody has one: %s', (t) => expect(namesNoFood(t)).toBe(false));
