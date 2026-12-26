@@ -52,15 +52,20 @@ Every other setting has a default; see [`env.example`](../env.example). Set secr
    - Then open the URL, sign up, and place one order. A chat message calls the paid model.
    - Check `TRUST_PROXY`: sign up from two networks (home and mobile data, say). The `rate_limits` table should gain two new keys (they are hashed). One key with two hits means the header is missing and all visitors share one counter; use `hops:N` instead (A36).
    - Without `DATABASE_URL` the suite skips its database rows. With it, those rows briefly change a price and an open flag, so run them only before anyone uses the service.
-6. **Uptime monitor.** Point a free external monitor at `/healthz`, every 10 minutes or less.
-7. **Cold start (P0-52).** Pause the uptime monitor and send the service nothing at all for 31 minutes: a `/healthz` request or an open page also keeps it awake. Then time the first `POST /api/eval/token`, once. Without a monitor, expect a fail: Render documents about a minute to wake a free service. The target is under 10 s. Record the result in `docs/ARCHITECTURE.md`.
+6. **Uptime monitor (required on the free plan; owner, 2026-12-26).** Point a free external monitor at `https://<service>.onrender.com/healthz`, every **5 minutes**. GET and HEAD both work; expect 200. Monitor nothing else: any other address may reach the database. `/healthz` is answered before every other handler and uses no database (tests: `hardening.test.ts`, `outage.test.ts`; also checked on the built server, 100 requests, 0 database calls), so it keeps Render awake and lets Neon sleep.
+7. **First request after a quiet spell (P0-52), once, after the final deployment.** This measures **Neon asleep and Render awake**. It is not a cold start of the free service, and must not be reported as one.
+   - Leave the monitor running. Close every open page of the site, and send no request except the monitor's for 31 minutes. Do not open Neon's SQL editor or table view: a query wakes the database.
+   - Then time the first `POST /api/eval/token`, once. Target: 200 in under 10 s.
+   - Record in `docs/RELEASE_GATE.md`: the commit; the monitor's name, address, method and interval; its checks during the 31 minutes, with times and results; when the last API request and the measured one were sent; the status and the time taken; and whether Neon showed the compute as suspended just before.
+   - If the monitor missed a check for 15 minutes or more, or anything else sent a request, the measurement does not count: say so.
 
 ## Limits of the free plans
-- Render stops a free service after 15 minutes without traffic, and waking it takes about a minute. That is why step 6 is needed. Render may also restart it at any time.
+- Render stops a free service after 15 minutes without traffic, and waking it takes about a minute. That is why step 6 is needed. Render may also restart it at any time, and the next request then waits.
+- **Sign-in and sign-up are slow when several people use them at once.** Each password hash needs a large part of the 0.1 CPU. In a local simulation of that share, two at once took 4.1 s (median; 4.9 s worst). `HASH_MAX_INFLIGHT=2` lets two run and the rest wait; when too many wait, people get 429 and can try again. We accept this and stay on the free plan (owner, 2026-12-26).
 - The plan gives 750 instance hours per month per workspace, enough for one service that never sleeps (744 hours). A second free service would use up the allowance.
 - Memory is 512 MB. The server peaked at 357 MB during the acceptance suites on Linux (a 12-core machine; Render's free plan has 0.1 CPU, so everything, sign-in most of all, will be slower).
 - Nothing is stored on disk, so a restart loses no data. A chat turn that is running when the service stops is lost; an order is either fully placed or not placed at all.
-- Neon suspends an idle database. The first query after that waits for it to resume (the connection timeout is 10 s). Never use a query to keep it awake.
+- Neon suspends a database after about 5 minutes without queries. The first query after that waits for it to resume (the connection timeout is 10 s). Never use a query to keep it awake.
 - Run one instance. A second one would double the database connections and the number of chat turns at once.
 
 ## Going back

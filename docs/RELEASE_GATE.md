@@ -17,7 +17,7 @@ Release is blocked until every M row says **Verified**. Only the integration lea
 ## Tasks
 | Task | Status | Commit | Evidence |
 |---|---|---|---|
-| T1 First deployment | Deployed, interim | `6d0f1d2` | https://twiggy-genie-9p61.onrender.com, see "Public check" below. Cold start (P0-52) not measured: skipped on the free plan (owner, 2026-12-26), where another check saw over a minute and 502 errors; one measurement after the move to the $7 plan |
+| T1 First deployment | Deployed, interim | `6d0f1d2` | https://twiggy-genie-9p61.onrender.com, see "Public check" below. The service stays on the free plan with an uptime monitor on `/healthz` every 5 minutes (owner, 2026-12-26). A cold start of the free service is not measured; another check saw over a minute and 502 errors. P0-52 is open: see "P0-52" below |
 | T2 Exact, single-turn consent | Accepted locally | `ecec779`, `b78f202`, `d8f639a` | `acceptance/consent.test.ts` (49 tests), first rejected with three defects; `approvalTurn.test.ts` |
 | T3 Complete tool output, allergens per dish | Accepted locally | `9021b2d` | `acceptance/ordersAndOutput.test.ts` |
 | T4 Allergy words | Accepted locally | `0df4466` | `acceptance/accountsAndTokens.test.ts`, `ontology.test.ts`; some spellings written apart ("soy bean") still block every dish, being added; the seed hash is unchanged, so no reseed |
@@ -55,6 +55,18 @@ Release is blocked until every M row says **Verified**. Only the integration lea
 - Sign-up 1.8, 0.5 and 0.5 s; sign-in 0.8, 0.5 and 0.5 s, one person at a time on a warm server. Wrong password and unknown email gave the same 401.
 - **Chat answered 200 from a real model where a 503 was expected**: a model key is set on Render. Two short paid messages were sent before this was known. The owner then deleted both variables, but two single approved checks (21:20 and 21:24 IST) still got real answers and the page still had the build time of 20:58 IST. Open.
 - Signed-out home page: one console error, a 401 from `POST /api/auth/csrf`. Expected: the page asks whether a session exists.
+
+## P0-52: first request after a quiet spell
+**Open.** Measured once, after the final deployment, with the monitor on: Neon asleep, Render awake. **Not a cold start of the free service.** Procedure: `DEPLOYMENT.md`, step 7.
+
+| Item | Value |
+|---|---|
+| Commit deployed | |
+| Monitor: name, address, method, interval | |
+| Monitor checks in the 31 minutes: times (IST) and results | |
+| Last API request before the wait (IST) | |
+| Neon compute just before: suspended? | |
+| `POST /api/eval/token` sent (IST), status, time taken | |
 
 ## Findings
 | Id | Severity | Finding | Status |

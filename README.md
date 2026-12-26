@@ -2,7 +2,7 @@
 
 Order food from any AI assistant over MCP. India AI Open, Round 2, AI Engineer (Build). Submission: **2026-12-27**.
 
-Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). It runs an **earlier version** than this repository until the final deployment; what was checked there is in [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). It is a free host that sleeps when idle, so the first request can be slow. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
+Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). It runs an **earlier version** than this repository until the final deployment; what was checked there is in [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). It runs on free plans (Render and Neon); see "Load and hosting" under Known limits. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
 
 ## What it is
 1. **Twiggy Commerce API** — restaurants, menus, carts, orders, order-status simulator, seeded from the dataset (120 restaurants, 3,000 dishes, 40 intents).
@@ -109,9 +109,20 @@ Tested so far, all locally: Inspector's command line and the official TypeScript
 One run is a sample, not an average. To repeat it after `pnpm build` (the second command **costs money**; the first only checks the setup):
 ```
 node --env-file=.env packages/evals/dist/liveEval.js
-node --env-file=.env packages/evals/dist/liveEval.js --start-total 0   # once per computer: what was already spent, in rupees
+node --env-file=.env packages/evals/dist/liveEval.js --start-total 0   # once per computer: starts the ₹25 total at ₹0
 node --env-file=.env packages/evals/dist/liveEval.js --live
 ```
+
+### Money already spent on real models
+The ₹25 total for the evaluation starts at ₹0. **It does not include about ₹8.78 spent before it, on earlier tests** (our estimates at list price, not a bill):
+
+| Earlier test | Cost |
+|---|---|
+| Four controlled live runs of the chat, below | ₹3.34 |
+| Three runs of the model benchmark ([docs/EVALS-sarvam.md](docs/EVALS-sarvam.md)) | ₹0.97 + ₹3.05 + ₹1.42 |
+| **Total** | **₹8.78** |
+
+A few single chat messages sent to the public site are not in this figure: their cost was not recorded.
 
 ### Four controlled live runs (not a benchmark)
 Fixed scenarios of our own through the real chat with `sarvam-105b`, once per run, on a local server (2026-12-24 UTC). They cannot show how often the model behaves well.
@@ -155,7 +166,9 @@ These rules hold for every client: allergens and diet are checked by the server,
 **Load and hosting**
 - One server process answers two chat messages at a time. Eight more wait up to 10 seconds, then people are told it is busy. One person can have two messages in work at once.
 - There is no per-user limit on the rate of MCP calls, and made-up tokens of the right shape still take a place in the `/mcp` queue before they are refused.
-- The free host sleeps when idle. The first request after that is slow, and we have not measured how slow.
+- **Sign-in and sign-up are slow when several people use them at once.** The free host gives us a tenth of a CPU, and hashing a password safely needs a lot of it. One person at a time took 0.5 to 1.8 seconds on the public site. In a local simulation of that CPU share, two at once took about 4 seconds, and at most two are hashed at a time, so others wait or are asked to try again.
+- The free host sleeps after 15 minutes without traffic, and waking it takes about a minute. To avoid that, a free uptime monitor calls `/healthz` every 5 minutes. If the monitor or the host fails, the first request can be slow or fail.
+- `/healthz` never touches the database, so the monitor does not keep Neon awake. The first request that needs the database after a quiet spell also waits for Neon to resume.
 
 **MCP clients other than Genie**
 - `preview_order` returns the allergies and diet it applied, the known allergens in the cart and the amount over the saved budget. We cannot make another client show them.
@@ -177,6 +190,6 @@ The project owner directed and reviewed the implementation decisions, the integr
 See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md` (decisions), `P0-TESTS.md` (58 tests: 39 `@submission`, 19 `@extended`), `tasks/` (roadmap), `schema.sql` = `db/migrations/0001_init.sql` (byte-identical), `evidence/` (3 scripts), `data/` (dataset, untrusted), `docs/` (architecture, assumptions, deviations, brief, reference review).
 
 ## Status
-Built and tested locally, including the production build on Linux. An interim version runs on Render and Neon and passed the submission suite there (`docs/RELEASE_GATE.md`). Not yet measured: a cold start on that host. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
+Built and tested locally, including the production build on Linux. An interim version runs on Render and Neon and passed the submission suite there (`docs/RELEASE_GATE.md`). Not yet measured: the first request after Neon has gone to sleep (P0-52). The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
 
 Not done: the live evaluation of 25 intents, and live order tracking pushed to the page (it polls instead).
