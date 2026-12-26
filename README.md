@@ -142,6 +142,25 @@ No model passed our separate model benchmark, including the one in use: [docs/EV
 
 These rules hold for every client: allergens and diet are checked by the server, and an allergen that cannot be verified is blocked; closed restaurants cannot take orders; the total never exceeds the limit that applies.
 
+## Known limits
+**Allergies and diet**
+- An allergy or diet typed in chat is read with our own word lists, in English and some Hinglish. Unusual wording can still be missed. Save allergies on the profile: that does not depend on wording.
+- What was typed in chat holds for that conversation only. If the server stops in the middle of that message, it is lost and has to be said again.
+- The cart panel marks dishes using the saved profile only. A dish that conflicts with an allergy typed in chat is still refused at preview and order, but the panel does not mark it.
+- Doubt blocks. "Allergic to eggs, biryani please" also blocks biryani, and an allergen the dataset does not cover, such as macadamia, blocks every dish.
+- No Hindi speaker has checked the Hinglish phrases. A plain "haan" never places an order; "yes" or the Approve button does.
+
+**Load and hosting**
+- One server process answers two chat messages at a time. Eight more wait up to 10 seconds, then people are told it is busy. One person can fill that queue.
+- There is no per-user limit on the rate of MCP calls, and made-up tokens of the right shape still take a place in the `/mcp` queue before they are refused.
+- The free host sleeps when idle. The first request after that is slow, and we have not measured how slow.
+
+**MCP clients other than Genie**
+- When an order is above the saved budget, `preview_order` gives the total and asks for `confirm_over_budget`, but does not state the amount over the budget. The Genie page does.
+
+**Not tested**
+- The 25 intents have not been run on a real model with this version, and swapping one dish for another was tested with a scripted model only.
+
 ## AI usage disclosure
 | Tool | Used for |
 |---|---|
