@@ -25,7 +25,7 @@ const NOUN = words(
 );
 /** after one of these words another thought starts, so the word before it was no part of a dish's name */
 const STOP = words(
-  "wala wali wale : ( ) in at for please pls plz thanks thank so but because since as that which who when if then only just ok okay today tonight now here there it this i i'm im me my we we're he she they you your is are was be will would can can't could should do does don't find show give get want wants need needs looking look search order add make place with without no not ka ke ki under below within around between from near by on about too anymore ever again sir bro bhai hai instead really either anything something everything nothing things certain have has had love like prefer hungry let recommend suggest what how where why his her their our also however though although except than up max budget send bring deliver pack serve tell check keep call pick choose hurry remember",
+  "wala wali wale : ( ) in at for please pls plz thanks thank so but because since as that which who when if then only just ok okay today tonight now here there it this i i'm im me my we we're he she they you your is are was be will would can can't could should do does don't find show give get want wants need needs looking look search order add make place with without no not ka ke ki under below within around between from near by on about too anymore ever again sir bro bhai hai instead really either anything something everything nothing things certain have has had love like prefer hungry let recommend suggest what how where why his her their our also however though although except than up max budget send bring deliver pack serve tell check keep call pick choose hurry remember come ring reach knock wait away out off mujhe mujhko humko hamko usko unko bhejna bhejo dalna dalo dena karna khane khata khati mein bilkul kabhi hota hoti jaldi dhyan se ko",
 );
 /** before "allergy", and no food */
 const NO_FOOD = words(
@@ -122,8 +122,8 @@ function listBefore(t: readonly string[], any: boolean): string[] {
 }
 
 const ALLERG = '[ae]l+(?:[ea]?rg|[ea]gr|g[ea]r)'; // and its misspellings
-const ALLERGIC = `${ALLERG}(?:ic|ik|etic)`;
-const ALLERGY = `${ALLERG}(?:y|ies|ens?)`;
+const ALLERGIC = `${ALLERG}(?:i?ck?|ik|etic)`;
+const ALLERGY = `${ALLERG}(?:y|ies?|i|ens?)`;
 const NEG =
   "(?:can'?t|cannot|can not|mustn'?t|must not|shouldn'?t|should not|don'?t|do not|doesn'?t|does not|won'?t|will not|never|not (?:allowed |supposed |able )?to|unable to)";
 const EATS =
@@ -155,6 +155,21 @@ const WITHOUT = new RegExp(
 /** "I break out when I eat eggs" */
 const HARM =
   /\b(?:anaphyla\w*|break(?:s)? out|hives|rash(?:es)?|sick|ill|swell\w*|itch\w*|vomit\w*|throw(?:s)? up|reacts?|reactions?|hospital\w*|die|pain|chok\w*|breath\w*|cramps?|nause\w*|faint)\b/;
+/**
+ * Words of a bad reaction, or an "allergic" too misspelled for the patterns. A sentence with one of them in which no pattern found
+ * anything restricts every allergen it names: how people describe a reaction has no fixed form.
+ */
+const ALARM = new RegExp(
+  [
+    `\\b(?:(?!${ALLERG})[ae]l+(?=\\p{L}*r)\\p{L}{0,2}g\\p{L}*|anaphyla\\p{L}*|epi[- ]?pens?|hives|rash(?:es)?|swell\\p{L}*|swollen|itch\\p{L}*|react(?:s|ed|ions?)?|chok(?:e|es|ed|ing)|breath\\p{L}*|faint(?:s|ed|ing)?|intoleran\\p{L}*)\\b`,
+    '(?:=|\\bmeans?|\\bmatlab) ?(?:the )?hospital\\b|\\bhospital (?:for (?:me|him|her|us)|jaa?na|chal[aei]|pahu\\p{L}*)\\b|\\b(?:end(?:s|ed)? up|land(?:s|ed)?|went|goes?|rushed|admitted|hospitali[sz]ed)\\b.{0,20}\\bhospital',
+    // Hinglish: breath, swelling, itching, vomiting, trouble, "does not suit", "cannot digest", "is forbidden"
+    '\\b(?:saa?ns|soo?j\\p{L}*|khujli|khujali|ulti(?:yaa?n?)?|dikkat|takl[ie]+f|daane|bimaa?r|beemaa?r|parhez|pareshani|(?:suit|hazam|hajam|pacht[aei]) (?:nahi|nahin|nhi|na)|(?:nahi|nahin|nhi) (?:suit|pacht[aei])|mana (?:hai|h|kiya))\\b',
+  ].join('|'),
+  'u',
+);
+/** "keep peanuts away from my food", "leave the egg out" */
+const KEEP_AWAY = /\b(?:keep|leave|stay) (?=[^,]{1,60}\b(?:away|out|off)\b)/g;
 const WHEN_EATEN =
   /\b(?:if|when|whenever|after|every ?time|each time) (?:(?:i|we|he|she|they|you|my \p{L}+) (?:eats?|ha(?:s|ve)|drinks?|takes?|touch(?:es)?)|eating|having|drinking|there(?:'s| is| are)|it (?:has|contains))\b/gu;
 const BEFORE_ANY = new RegExp(`\\b(?:${ALLERGY}|intoleran(?:t|ce))\\b(?! ?(?:to|against|:))`, 'g');
@@ -170,10 +185,10 @@ const ABOUT_A_DISH =
   /^(?:(?:and|so|but|ok|okay|hey|hi) )*(?:is|are|does|do|has|will)(?:n't)? (?:this|that|it|these|those|the)\b[^,]*$|^(?:this|that|it)(?:'s| is)\b[^,]*free ?\?$/;
 
 const VEGETARIAN = 'veg[aei]?t[aeo]?r+[aei]+[ay]?n'; // and its misspellings
-const D = `(?:(?:non[- ]?veg(?:etarian)?|non[- ]?${VEGETARIAN}|${VEGETARIAN}|veggie|veg|vegan|plant[- ]based|eggetarian|jain|shaa?kaa?haa?ri)s?)`;
+const D = `(?:(?:non[- ]?veg(?:etarian)?|non[- ]?${VEGETARIAN}|${VEGETARIAN}|veggie|veg|vegan|plant[- ]based|egg[aei]?t[ae]r+ian|jain|shaa?kaa?haa?ri)s?)`;
 /** not the first half of a dish's name ("I only want veg biryani") */
 const ENDS =
-  '(?= ?(?:$|[,&/:()+?])| (?:and|or|so|but|by|please|thanks|person|people|family|friends?|guy|diet|foods?|meals?|dish(?:es)?|options?|items?|restaurants?|only|too|also|as|because|since|for|in|at|with|who|i|we|he|she|they|find|show|give|get|can|want|need|now|today|tonight|always|is|are|under|below|these|this|on|from|at|until|nowadays|khana|khat[aei])\\b)';
+  '(?= ?(?:$|[,&/:()+?])| (?:and|or|so|but|by|please|thanks|person|people|family|friends?|guy|diet|foods?|meals?|dish(?:es)?|options?|items?|restaurants?|only|too|also|as|because|since|for|in|at|with|who|i|we|he|she|they|find|show|give|get|can|want|need|now|today|tonight|always|is|are|under|below|these|this|on|from|at|until|nowadays|here|khaa?na|khane|khaa?t[aei]|khay\\p{L}*)\\b)';
 const DIET = [
   `\\b(?:i am|i'm|im|we are|we're|(?:he|she|they)(?:'s|'re| is| are)|(?:my|our) \\p{L}+(?: \\p{L}+)? (?:is|are)|(?:who|that|us|one|person|people|someone|everyone|guests?|friends?|kids?) (?:is|are)|who's|for an?)` +
     `(?: (?:a|an|also|both|all|strictly|strict|pure|purely|actually|mostly|basically|currently|now))* (${D})${ENDS}`,
@@ -192,13 +207,34 @@ const DIET = [
   `\\b(${D}) (?:hoo?n|hu|hain)\\b`,
   `\\b(?:meri|mera|mere|woh?|voh?) (?:\\p{L}+ )?(${D}) (?:hai|h)\\b`,
   `\\b(?:sirf|keval|bas) (${D})${ENDS.replace('foods?', 'khana|foods?')}`,
+  `\\b(${D}) hi\\b`,
   `\\bnot (?:a |an )?(${D}) ?,? but .{0,30}\\b(?:is|are|am)$`,
 ].map((s) => new RegExp(s, 'gu'));
+
+const EMOJI_FOOD: Record<string, string> = {
+  '🥜': 'peanut',
+  '🌰': 'nuts',
+  '🥛': 'milk',
+  '🧀': 'cheese',
+  '🧈': 'butter',
+  '🥚': 'egg',
+  '🍳': 'egg',
+  '🐟': 'fish',
+  '🐠': 'fish',
+  '🦐': 'prawn',
+  '🍤': 'prawn',
+  '🦀': 'crab',
+  '🦞': 'lobster',
+  '🌾': 'wheat',
+};
+const EMOJI = new RegExp(Object.keys(EMOJI_FOOD).join('|'), 'gu');
 
 const plain = (s: string): string =>
   s
     .normalize('NFC')
     .toLowerCase()
+    .replace(EMOJI, (e) => ` ${EMOJI_FOOD[e]} `)
+    .replace(new RegExp(`(?<=${ALLERGIC}) 2 `, 'g'), ' to ')
     .replace(/[’‘`]/g, "'")
     .replace(/[“”«»`]/g, '"')
     .replace(new RegExp(`[-–—](?=free\\b|${ALLERG}|intoleran)`, 'g'), ' ')
@@ -229,6 +265,7 @@ const plain = (s: string): string =>
 
 const dietOf = (word: string): Restrictions => {
   const w = word.replace(/s$/, '').replace(/ /g, '-');
+  if (w.startsWith('egg')) return { allergens: [], diet: 'eggetarian' };
   if (/^vegan|^plant/.test(w)) return { diet: 'veg', allergens: ['dairy', 'egg'] };
   return { allergens: [], diet: /^non/.test(w) ? 'nonveg' : (normalizeDiet(w) ?? 'veg') };
 };
@@ -237,6 +274,11 @@ const foodsOf = (foods: readonly string[]): Restrictions => {
   const meat = foods.filter((f) => MEAT.has(f));
   if (meat.length) out.diet = meat.some((f) => f.startsWith('non')) ? 'veg' : 'eggetarian';
   return out;
+};
+/** every allergen a text names, whatever it says about them */
+const named = (s: string): Restrictions => {
+  const t = tokens(s);
+  return foodsOf(t.flatMap((_, i) => foodAt(t, i)?.text ?? []));
 };
 const NONE: { allergens: string[]; diet: Diet } = { allergens: [], diet: 'any' };
 /** how far from its cue a list is read: keeps the time of a hostile message down */
@@ -299,6 +341,7 @@ export function readRestrictions(message: string): Restrictions & { denied: stri
     const s = withoutDenials(said.replace(/[.;!?]+$/, ''), denied, add)
       .replace(/\b(?:live|do|go|survive) without\b/g, ',')
       .replace(/\b(?:no need|don'?t (?:need|have)) to (?:avoid|exclude)\b/g, ',');
+    const heard = all.allergens.length;
     const after = (m: RegExpMatchArray) => tokens(s.slice(m.index! + m[0].length).slice(0, NEAR));
     const left = (m: RegExpMatchArray) => tokens(s.slice(0, m.index).slice(-NEAR));
     for (const m of s.matchAll(TO_ANY)) add(foodsOf(listAfter(after(m), true).foods));
@@ -311,22 +354,25 @@ export function readRestrictions(message: string): Restrictions & { denied: stri
       vague = true;
       // "mummy ko machli se allergy hai aur papa ko ande se"
       for (const m of s.matchAll(/ se(?=$|,| (?:aur|and|bhi)\b)/g))
-        add(foodsOf(listBefore(left(m), false)));
+        add(foodsOf(listBefore(left(m), true)));
     }
     const aboutADish = ABOUT_A_DISH.test(said);
     for (const m of s.matchAll(BEFORE_KNOWN))
       if (!aboutADish || m[0] !== 'free') add(foodsOf(listBefore(left(m), false)));
     if (aboutADish) continue;
+    for (const m of s.matchAll(KEEP_AWAY)) add(foodsOf(listAfter(after(m), false).foods));
     for (const m of s.matchAll(WITHOUT)) add(foodsOf(listAfter(after(m), false).foods));
     if (/\begg-?less\b/.test(s)) add({ allergens: ['egg'] });
+    if (heard === all.allergens.length && !denied.length && ALARM.test(s)) add(named(s));
+    if (/\bveg (?:plus|and|\+) eggs? (?:is |are )?(?:fine|ok|okay|only)\b/.test(s))
+      add(dietOf('eggetarian'));
     if (/^(?:is|are) there (?:an?|any) [\w -]{3,20} (?:options?|dish(?:es)?)\?$/.test(said))
       continue; // asked, not stated
     for (const re of DIET) for (const m of s.matchAll(re)) add(dietOf(m[1]!));
   }
   // "does it have nuts? I'm allergic", or words this reader does not follow: to every allergen the message names
   if (!all.allergens.length && !denied.length && vague) {
-    const t = tokens(plain(message));
-    add(foodsOf(t.flatMap((_, i) => foodAt(t, i)?.text ?? [])));
+    add(named(plain(message)));
   }
   const known = all.allergens.filter((a) => COVERED_ALLERGENS.includes(a));
   const unknown = all.allergens.filter((a) => !COVERED_ALLERGENS.includes(a));
@@ -360,6 +406,11 @@ export function withoutRemoved(text: string, r: Restrictions): Restrictions | nu
 const ALSO = words(
   'mushroom mushrooms coconut coconuts corn maize kiwi banana bananas pineapple tomato tomatoes brinjal onion onions garlic chickpea chickpeas chana besan lentil lentils legume legumes',
 );
+/** words of an answer that names no food: a one-word answer that is none of these is a food nobody knows, and blocks every dish */
+const NOT_A_FOOD = words(
+  'yes yeah yep yup haan han ha ji hi hey hello sure fine good great cool nice right correct maybe perhaps think guess actually well um umm hmm oh okay alright done skip next continue proceed approve cancel yet idea nobody everyone myself self son daughter wife husband mother father mom dad mummy papa kid kids child friend guest me spicy mild sweet hot cold tasty healthy light heavy cheap best chinese indian italian mughlai punjabi bengali north south street breakfast lunch dinner snack snacks dessert drinks starter starters surprise chicken mutton biryani dosa idli vada rice noodles roll curry dal roti naan paratha thali upma khichdi salad pizza burger pasta sandwich chai coffee veg vegan jain vegetarian nonveg non-veg eggetarian',
+);
+const NEGATIVE = /n't\b|\b(?:not|dont|no|none|never|nahi|nahin|nhi|nai|without)\b/;
 /** the answer is "no", or it is not an answer any more but a request */
 const NOT_ONE = /^(?:none|nothing|nope|nah|nahi|no)\b(?!,? (?:just|only|but|except))/;
 const REQUEST =
@@ -386,6 +437,17 @@ export function asAnswer(text: string): string {
       if (next === undefined || JOIN.has(next) || STOP.has(next) || NOUN.has(next))
         foods.push(food.text);
     }
+  }
+  if (!foods.length && until < 0 && !NEGATIVE.test(said)) {
+    // one word each: "strawberries", "yes, mango and papaya"; two words together may be a dish ("onion rings")
+    const each = said
+      .replace(/^(?:(?:yes|yeah|yep|haan|ji|ok|okay|only|just)\b[ ,]*)+/, '')
+      .split(/[,.;!?\n&/+]| (?:and|or|aur) /)
+      .map((c) => tokens(c).filter((w) => ![STOP, SKIP, NOUN, JOIN, NO_FOOD].some((x) => x.has(w))))
+      .filter((c) => c.length);
+    const unknown = (w: string) => /^\p{L}{3,}$/u.test(w) && !NOT_A_FOOD.has(w) && !foodAt([w], 0);
+    if (each.length <= 3 && each.every((c) => c.length === 1 && unknown(c[0]!)))
+      foods.push(...each.flat());
   }
   return foods.length ? `${text}. allergic to ${[...new Set(foods)].join(', ')}` : text;
 }

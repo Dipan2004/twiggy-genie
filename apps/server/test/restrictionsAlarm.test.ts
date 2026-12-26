@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { asAnswer, readRestrictions } from '../src/genie/restrictions.ts';
+
+const read = (t: string) => readRestrictions(t).allergens;
+
+// A sentence that speaks of a reaction restricts every allergen it names, whatever its form.
+describe('an alarm word in a sentence of no known form', () => {
+  it.each([
+    ['cheese khaya tha kal, poore haath pe daane aa gaye', 'dairy'],
+    ['almonds and I end up in hospital', 'tree_nut'],
+    ['doctor ne maida mana kiya hai', 'gluten'],
+    ['doodh hazam nahi hota', 'dairy'],
+    ['one bite of crab and my lips are swollen', 'shellfish'],
+    ['my kid is alregic, eggs', 'egg'],
+    ['badam se khujli hoti hai', 'tree_nut'],
+    ['tofu matlab hospital', 'soy'],
+    ['No milk please. Kaju khate hi saans phoolti hai', 'tree_nut'], // the first sentence does not hide the second
+    ['allergic to 🦐', 'shellfish'],
+    ['please leave the peanuts out', 'peanut'],
+  ])('%s', (t, want) => expect(read(t)).toContain(want));
+
+  it.each([
+    'deliver to the city hospital gate, 2 egg rolls',
+    'paneer alag se pack karna',
+    'I am going to algeria, one butter chicken first',
+    '🍳 and 🧀 sandwich please',
+    "I'm not allergic, eggs are fine",
+    'garam doodh chahiye, gala kharab hai',
+  ])('ordinary: %s', (t) => expect(read(t)).toEqual([]));
+});
+
+describe('a one-word answer to the allergy question', () => {
+  it.each(['strawberries', 'capsicum', 'avocado and papaya', 'yes, mango'])('%s', (t) =>
+    expect(read(asAnswer(t)).length).toBeGreaterThan(0),
+  );
+  it.each([
+    'yes',
+    'nope',
+    'biryani',
+    'no idea',
+    'not really',
+    'all good',
+    'koi nahi',
+    'hello',
+    'spicy',
+    'thanks',
+  ])('no food: %s', (t) => expect(read(asAnswer(t))).toEqual([]));
+});
