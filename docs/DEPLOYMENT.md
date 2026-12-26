@@ -11,7 +11,7 @@ One Node process serves the API, `/mcp` and the web app. PostgreSQL is hosted by
 | Build | `corepack enable && pnpm install --frozen-lockfile --prod=false && pnpm build` |
 | Start | `node apps/server/dist/main.js` (locally: `pnpm start`, which also reads `.env`) |
 | Health check | `GET /healthz` returns `{"ok":true}`. It never touches the database, so it does not show that `DATABASE_URL` is right; step 5 does |
-| Port | `PORT`, set by Render |
+| Port and address | `PORT`, set by Render (10000 unless changed there). The server listens on `0.0.0.0`, the address Render requires. The log line `listening` shows both |
 
 The server refuses to start if Argon2 does not work or if a setting is invalid.
 
@@ -26,6 +26,8 @@ The server refuses to start if Argon2 does not work or if a setting is invalid.
 | `TRUST_PROXY` | yes | `cloudflare` (in the blueprint; check it in step 5) |
 | `HASH_MAX_INFLIGHT` | no | `2`, because the free plan has a small CPU share (in the blueprint) |
 | `APP_ORIGIN` | only with a custom domain | Default: `RENDER_EXTERNAL_URL`, which Render sets. Browser requests from any other origin are refused |
+
+**If a deploy ends with "Port scan timeout reached, no open ports detected"** (seen on 2026-12-26 with `50850f1`): Render keeps the previous version running. Look for the `listening` line and compare its time with the time of the error. No such line: the server did not start, and the lines before say why. A line with another port than Render expects: correct `PORT`. The cause of the 2026-12-26 failure is not established: that version logged port 10000, and without a fixed address Node listens on all addresses where it can. `0.0.0.0` is now set in the code to rule the address out.
 
 Every other setting has a default; see [`env.example`](../env.example). Set secrets only in the Render dashboard, never in a file that Git tracks.
 

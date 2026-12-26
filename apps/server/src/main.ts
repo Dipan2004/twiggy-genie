@@ -28,8 +28,10 @@ const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));
 const webRoot = existsSync(`${webDist}/index.html`) ? webDist : undefined;
 if (!webRoot) logger.warn('apps/web/dist is not built: serving the API only (run pnpm build)');
 const app = createApp({ pool: await getPool(), config, logger, hasher, llm, webRoot });
-const server = serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }, (i) =>
-  logger.info({ port: i.port }, 'listening'),
+// Render looks for the open port on 0.0.0.0; Node's own default is `::`
+const server = serve(
+  { fetch: app.fetch, hostname: '0.0.0.0', port: Number(process.env.PORT ?? 3000) },
+  (i) => logger.info({ address: i.address, port: i.port }, 'listening'),
 );
 const stop = () =>
   server.close(
