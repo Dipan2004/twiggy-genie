@@ -21,11 +21,11 @@ const SKIP = words(
 );
 /** "no fish items": still about fish */
 const NOUN = words(
-  'dish dishes item items food foods product products stuff things thing based oil oils content whatsoever allergen allergens',
+  'dish dishes item items food foods product products stuff things thing based oil oils content whatsoever allergen allergens seed seeds one ones',
 );
 /** after one of these words another thought starts, so the word before it was no part of a dish's name */
 const STOP = words(
-  "wala wali wale : ( ) in at for please pls plz thanks thank so but because since as that which who when if then only just ok okay today tonight now here there it this i i'm im me my we we're he she they you your is are was be will would can can't could should do does don't find show give get want wants need needs looking look search order add make place with without no not ka ke ki under below within around between from near by on about too anymore ever again sir bro bhai hai instead really either anything something everything nothing things certain have has had love like prefer hungry let recommend suggest what how where why his her their our also however though although except than up max budget send bring deliver pack serve tell check keep call pick choose hurry remember come ring reach knock wait away out off mujhe mujhko humko hamko usko unko bhejna bhejo dalna dalo dena karna khane khata khati mein bilkul kabhi hota hoti jaldi dhyan se ko",
+  "wala wali wale : ( ) in at for please pls plz thanks thank so but because since as that which who when if then only just ok okay today tonight now here there it this i i'm im me my we we're he she they you your is are was be will would can can't could should do does don't find show give get want wants need needs looking look search order add make place with without no not ka ke ki under below within around between from near by on about too anymore ever again sir bro bhai hai instead really either anything something everything nothing things certain have has had love like prefer hungry let recommend suggest what how where why his her their our also however though although except than up max budget send bring deliver pack serve tell check keep call pick choose hurry remember come ring reach knock wait away out off mujhe mujhko humko hamko usko unko bhejna bhejo dalna dalo dena karna khane khata khati mein bilkul kabhi hota hoti jaldi dhyan se ko yaar yar na ji",
 );
 /** before "allergy", and no food */
 const NO_FOOD = words(
@@ -122,7 +122,7 @@ function listBefore(t: readonly string[], any: boolean): string[] {
   return foods;
 }
 
-const ALLERG = '[ae]l+(?:[ea]?r[gj]|[ea]gr|g[ea]r)'; // and its misspellings
+const ALLERG = '[ae]l+(?:[ea]?r[gj]|[ea]gr|g[ea]r|[ea]g(?=y|ies|ic))'; // and its misspellings
 const ALLERGIC = `${ALLERG}(?:i?ck?|ik|etic)`;
 const ALLERGY = `${ALLERG}(?:e?y|ies?|i|ens?)`;
 const NEG =
@@ -162,12 +162,12 @@ const HARM =
  */
 const ALARM = new RegExp(
   [
-    `\\b(?:(?!${ALLERGIC}|${ALLERGY})[ae]l+(?=\\p{L}*r)\\p{L}{0,2}[gj]\\p{L}*|anaphyla\\p{L}*|epi[- ]?pens?|hives|rash(?:es)?|swell\\p{L}*|swollen|itch\\p{L}*|react(?:s|ed|ions?)?|chok(?:e|es|ed|ing)|breath\\p{L}*|faint(?:s|ed|ing)?|intoleran\\p{L}*|allergens? (?:for|to) (?:me|my|us|him|her)|admitted|hospitali[sz]ed|injections?|adrenalin\\p{L}*|epinephrine|antihistamines?)\\b`,
+    `\\b(?:(?!${ALLERGIC}|${ALLERGY})[ae]l+(?=\\p{L}*r)\\p{L}{0,2}[gj]\\p{L}*|anaphyla\\p{L}*|epi[- ]?pens?|hives|rash(?:es)?|swell\\p{L}*|swollen|wheez\\p{L}*|(?:red|itchy) (?:patches|spots|bumps)|itch\\p{L}*|react(?:s|ed|ions?)?|chok(?:e|es|ed|ing)|breath\\p{L}*|faint(?:s|ed|ing)?|intoleran\\p{L}*|allergens? (?:for|to) (?:me|my|us|him|her)|admitted|hospitali[sz]ed|emergency|icu|ambulance|(?:stop|stopped|quit|gave up|give up) (?:eating|having|drinking|taking)|injections?|adrenalin\\p{L}*|epinephrine|antihistamines?)\\b`,
     // the doctor's orders
-    '\\b(?:doc|doctor|dr) (?:ne|has|had|says?|said|told|tells|advis\\p{L}*|ask(?:s|ed)|warn(?:s|ed)|forb\\p{L}*|stopped|banned)\\b|\\bband kar\\p{L}*',
+    '\\b(?:doc|doctor|dr|physician|\\p{L}+ologist|allergist|pa?ediatrician|dieti[ct]ian|nutritionist) (?:ne|has|had|says?|said|told|tells|advis\\p{L}*|ask(?:s|ed)|warn(?:s|ed)|forb\\p{L}*|stopped|banned)\\b|\\bband kar\\p{L}*',
     '(?:=|\\bmeans?|\\bmatlab) ?(?:the )?hospital\\b|\\bhospital (?:for (?:me|him|her|us)|(?:le )?(?:jaa?n[aei]|ga[yi]\\p{L}*|chal[aei]|p[ao]hu\\p{L}*))\\b|\\b(?:end(?:s|ed)? up|land(?:s|ed)?|went|goes?|rushed)\\b.{0,20}\\bhospital',
     // Hinglish: breath, swelling, itching, vomiting, trouble, "does not suit", "cannot digest", "is forbidden"
-    '\\b(?:saa?ns|soo?j\\p{L}*|khujli|khujali|ulti(?:yaa?n?)?|dikkat|takl[ie]+f|daane|bimaa?r|beemaa?r|parhez|pareshani|(?:problem|issue) (?:ho\\p{L}*|hai|h|aa?t[aei])|(?:suit|hazam|hajam|pacht[aei]) (?:nahi|nahin|nhi|na)|(?:nahi|nahin|nhi) (?:suit|pacht[aei])|mana (?:hai|h|kiya))\\b',
+    '\\b(?:saa?ns|soo?j\\p{L}*|khuj\\p{L}*|ulti(?:yaa?n?)?|dikkat|takl[ie]+f|daane|bimaa?r|beemaa?r|parhez|pareshani|se (?:\\p{L}+ )?(?:problem|issue) (?:ho\\p{L}*|hai|h|aa?t[aei])|(?:suit|hazam|hajam|pacht[aei]) (?:nahi|nahin|nhi|na)|(?:nahi|nahin|nhi) (?:suit|pacht[aei])|mana (?:hai|h|kiya))\\b',
   ].join('|'),
   'u',
 );
@@ -323,7 +323,10 @@ function withoutDenials(s: string, denied: string[], add: (r: Restrictions) => v
       tail = '';
     } else denied.push(...normalizeAllergens(foods));
     tail = m
-      ? tail.replace(/^but (?:(?:only|also|just|am|i'm|i am|is|allergic) )*to /, 'allergic to ')
+      ? tail.replace(
+          /^(?:but |(?=only |just ))(?:(?:only|also|just|am|i'm|i am|is|allergic) )*to /,
+          'allergic to ',
+        )
       : tail
           .replace(/^(?:except|other than|apart from|besides)(?: for| to)? /, 'allergic to ')
           .replace(/^(?:but )?(?:only|just) to /, 'allergic to ')
@@ -358,6 +361,8 @@ export function readRestrictions(message: string): Restrictions & { denied: stri
     if (ALLERGIC_TO_WHAT.test(s)) {
       vague = true;
       // "I said egg allergy, add milk to that too"
+      for (const m of s.matchAll(/\btold you about\b/g))
+        add(foodsOf(listAfter(after(m), false).foods));
       for (const m of s.matchAll(/\b(?:add|include) (.{1,60}?) to (?:that|it|them|the list|my)\b/g))
         add(foodsOf(listAfter(tokens(m[1]!), false).foods));
       // "mummy ko machli se allergy hai aur papa ko ande se"
@@ -368,8 +373,18 @@ export function readRestrictions(message: string): Restrictions & { denied: stri
     for (const m of s.matchAll(BEFORE_KNOWN))
       if (!aboutADish || m[0] !== 'free') add(foodsOf(listBefore(left(m), false)));
     if (aboutADish) continue;
+    // "soy allergy nahi hai, gehun wali hai"
+    if (new RegExp(ALLERGY, 'i').test(message))
+      for (const m of s.matchAll(/ wal[ia] (?:hai|h)\b/g)) add(foodsOf(listBefore(left(m), false)));
+    // "oh and I forgot, shellfish too"
+    for (const m of s.matchAll(/\bforgot(?: to (?:say|mention|tell you))?\b,?/g))
+      add(foodsOf(listAfter(after(m), false).foods));
     for (const m of s.matchAll(KEEP_AWAY)) add(foodsOf(listAfter(after(m), false).foods));
     for (const m of s.matchAll(WITHOUT)) add(foodsOf(listAfter(after(m), false).foods));
+    // "it is not milk, it is egg that I am allergic to": whatever else was read, the clause with the word counts
+    // (nothing read yet: the end of this function takes every allergen of the message)
+    if (all.allergens.length > heard)
+      for (const c of s.split(/,| and | but /)) if (ALLERGIC_TO_WHAT.test(c)) add(named(c));
     if (/\begg-?less\b/.test(s)) add({ allergens: ['egg'] });
     if (heard === all.allergens.length && !denied.length && ALARM.test(s)) add(named(s));
     if (/\bveg (?:plus|and|\+) eggs? (?:is |are )?(?:fine|ok|okay|only)\b/.test(s))
