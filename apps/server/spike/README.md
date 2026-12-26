@@ -9,4 +9,4 @@ imported by `src/`, and exposes only four throw-away tools (`spike_whoami`, `spi
 - `test/`    Real MCP client (official SDK `Client`), raw JSON-RPC probes, DB transaction/CAS tests.
 
 Run: `node apps/server/spike/main.ts` (Node >= 22.18, type stripping), tests: `pnpm test`.
-Findings and decision: `docs/ARCHITECTURE.md` (T05 section) and `docs/ASSUMPTIONS.md`.
+Findings and decision: `ARCHITECTURE.md` (T05 section) and `docs/ASSUMPTIONS.md`.

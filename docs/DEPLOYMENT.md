@@ -29,7 +29,7 @@ The server refuses to start if Argon2 does not work or if a setting is invalid.
 
 **If a deploy ends with "Port scan timeout reached, no open ports detected"** (seen on 2026-12-26 with `50850f1`): Render keeps the previous version running. Look for the `listening` line and compare its time with the time of the error. No such line: the server did not start, and the lines before say why. A line with another port than Render expects: correct `PORT`. The cause of the 2026-12-26 failure is not established: that version logged port 10000, and without a fixed address Node listens on all addresses where it can. `0.0.0.0` is now set in the code to rule the address out.
 
-Every other setting has a default; see [`env.example`](../env.example). Set secrets only in the Render dashboard, never in a file that Git tracks.
+Every other setting has a default; see [`.env.example`](../.env.example). Set secrets only in the Render dashboard, never in a file that Git tracks.
 
 ## Steps
 1. **Neon.** Create a free project in the Singapore region (the same region as the service). Copy two connection strings: direct, and pooled.

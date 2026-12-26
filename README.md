@@ -2,7 +2,7 @@
 
 Order food from any AI assistant over MCP. India AI Open, Round 2, AI Engineer (Build). Submission: **2026-12-27**.
 
-Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). Deployed commit: `94c8a7b` (2026-12-26). Later commits change documents only. What was checked there, and the brief's requirements with their evidence: [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). How it is built: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). It runs on free plans (Render and Neon); see "Load and hosting" under Known limits. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
+Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). Deployed commit: `94c8a7b` (2026-12-26). Later commits change documents, the name of the example settings file and one test title only. What was checked there, and the brief's requirements with their evidence: [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). How it is built: [ARCHITECTURE.md](ARCHITECTURE.md). It runs on free plans (Render and Neon); see "Load and hosting" under Known limits. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
 
 ## What it is
 1. **Twiggy Commerce API** — restaurants, menus, carts, orders, order-status simulator, seeded from the dataset (120 restaurants, 3,000 dishes, 40 intents).
@@ -11,10 +11,35 @@ Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). Deplo
 
 Required contract: `POST /api/eval/token` with `{"diet":"veg|jain|eggetarian|nonveg","allergens":[…],"city":"…","budget":500}` creates a fresh user and returns `{"token":"…"}`, usable as the MCP bearer token. Eval-token users may have NULL `delivery_address`. Human signup requires a non-empty, non-whitespace delivery address (≤ 300 characters); authenticated profile updates can change, but not clear, it. MCP tools never accept an address; order address snapshots and preview fingerprints are unchanged.
 
+## Feature status
+| Feature | Status | Evidence and limits |
+|---|---|---|
+| M1 to M6 | **Done** | Checks on the public site: [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). The 25 intents on a real model, run locally: [docs/EVALS-25.md](docs/EVALS-25.md) |
+| G1 Streaming replies with a tool trace | **Partly** | Tool steps stream live; the reply text arrives in one piece |
+| G2 Preference memory from past orders | **Not built** | |
+| G3 Live order tracking pushed into the chat | **Partly** | The page asks for the status every 3 seconds; it is not pushed |
+| Bonus: Hinglish | **Working live**, with limits | Seen in one conversation; approval is in English only. See [Bonus: Hinglish](#bonus-hinglish) |
+
+## Test logins
+Two demonstration accounts on the public site:
+
+| | Account 1 | Account 2 |
+|---|---|---|
+| Email | `demo-hyderabad@example.com` | `demo-bengaluru@example.com` |
+| Password | `demo-ulC3hm0BEfgd` | `demo-Ejd9ft4MTQFH` |
+| City | Hyderabad | Bengaluru |
+| Diet | veg | non-veg |
+| Allergens | none | peanut |
+| Budget per order | not set | ₹500 |
+
+- **These accounts are public and shared.** Everybody who uses one sees the same chat, cart and orders, and can change its profile. Do not enter anything personal. If the profile differs from this table, somebody changed it.
+- **Each account can send 40 chat messages a day** (UTC), shared by everybody who uses it. All chats on the site together also stop at a daily model budget of ₹20. These are the values in the code and `.env.example`; `render.yaml` does not change them.
+- For a private cart and history, sign up with an account of your own; any made-up email address works.
+
 ## Run it locally
 You need **Node 24.7 or newer, below 25** (24.15.0 is pinned in `.node-version`; older versions lack the `node:crypto.argon2` that passwords use), pnpm 12.30.1 (`corepack enable`), Python 3 for the dataset check, and PostgreSQL 15 or newer. The tests start their own PostgreSQL.
 
-Copy `env.example` to `.env` and set `DATABASE_URL`. The web chat also needs a model key and calls a paid service; everything else works without one. Never commit `.env`.
+Copy `.env.example` to `.env` and set `DATABASE_URL`. The web chat also needs a model key and calls a paid service; everything else works without one. Never commit `.env`.
 
 ```
 pnpm install
@@ -28,12 +53,12 @@ pnpm start        # web app, API and /mcp on http://localhost:3000
 | Name | Needed | What it is |
 |---|---|---|
 | `DATABASE_URL` | **always** | PostgreSQL connection string |
-| `APP_ORIGIN` | for the web app | Public URL of the app. Browser requests from any other origin are refused. `env.example` has the local value; on Render it can stay unset |
-| `LLM_CHAIN` | for the web chat | `provider:model`, default in `env.example`: `sarvam-v2:sarvam-105b` |
+| `APP_ORIGIN` | for the web app | Public URL of the app. Browser requests from any other origin are refused. `.env.example` has the local value; on Render it can stay unset |
+| `LLM_CHAIN` | for the web chat | `provider:model`, default in `.env.example`: `sarvam-v2:sarvam-105b` |
 | `SARVAM_API_KEY` | for the web chat | Key for that model. Another provider in `LLM_CHAIN` needs its own key (`GROQ_API_KEY` or `GEMINI_API_KEY`) |
 | `TRUST_PROXY` | behind a proxy | How the visitor's IP address is found; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) |
 
-Everything else is optional and has a default: see [`env.example`](env.example). Without a model, `/api/chat` answers 503 and the rest keeps working.
+Everything else is optional and has a default: see [`.env.example`](.env.example). Without a model, `/api/chat` answers 503 and the rest keeps working.
 
 For web development, run `pnpm start` and `pnpm --filter @twiggy/web dev` side by side, with `http://localhost:5173` in `ALLOWED_ORIGINS`. `pnpm smoke:server` starts a disposable server with a scripted model: no key, no cost.
 
@@ -210,18 +235,29 @@ These rules hold for every client: allergens and diet are checked by the server,
 - Asking again above ₹2,000 and ignoring instructions hidden in restaurant data were tested without a real model only. The 25 intents were run on a local server, not on the public site.
 - **Chat on the public site was tried once on the deployed version**, in a conversation of nine messages: a clarifying question, a dish, "make it two", a swap for a milder dish, a peanut allergy, "don't save", "Show me the total" and "Yes". It ended in one order for the total shown. One success does not show how often it works. The same conversation on the version before failed at "Show me the total" (details in `docs/RELEASE_GATE.md`).
 
-## AI usage disclosure
-| Tool | Used for |
-|---|---|
-| Claude Code | Help with implementation, code generation, testing and debugging |
-| ChatGPT (OpenAI) | Help with architecture reviews, technical decisions, code reviews and analysis of the evaluations |
-| Sarvam 105B | The provisional language model behind the Genie chat at runtime |
-| Codex | Used once for a read-only repository audit; no project code was authored. |
+## AI usage log
+Dates come from the commits and from dated notes in `docs/`. "Not recorded" means that neither shows it. The commits do not name a tool; `HANDOFF.md` names Claude Code as the implementing assistant.
+
+| Date | Tool/model | What it did | What the owner decided or checked |
+|---|---|---|---|
+| 2026-12-22 | Claude Code | Workspace, database, dataset import, policy rules, sign-in and tokens, MCP server, search and cart | Approved the security-review changes to sign-in, and that `open_only` is a search filter, never a claim that a restaurant is open |
+| 2026-12-23 | Claude Code | Preview and confirmed orders, tracking and cancelling, acceptance suites, model adapter; first runs of the provider benchmark | Authorised the live benchmark runs (₹100 in total) and approved a compatibility fix for Groq |
+| 2026-12-23 | Sarvam 105B and two other Sarvam models, Gemini 2.5 Flash, Groq gpt-oss-120b | Candidates in the provider benchmark. None qualified; the Gemini and Groq runs were incomplete ([docs/EVALS-sarvam.md](docs/EVALS-sarvam.md), [docs/EVALS.md](docs/EVALS.md)) | On 2026-12-24, chose Sarvam 105B as the provisional model, knowing that it had not qualified |
+| 2026-12-24 | Claude Code | Corrections to the evaluation harness, the city rule, spending limits read from chat, retries of single model requests | Decided the city rule and that Genie reads the limit from the user's own words; accepted that an open limit question holds in the Genie chat only |
+| 2026-12-24 | Sarvam 105B | Ran the Genie chat in four controlled live runs ([docs/EVALS-live.md](docs/EVALS-live.md)) | Asked for the budget fault found in them to be fixed |
+| 2026-12-25 | Claude Code | Web app, evaluation harness and chat committed; Render hosting, personal MCP tokens, stricter approvals, CI. A second agent, which had not written the code, tested it against the brief | Chose Render and Neon; asked for the order list, and for the refusal and approval faults to be fixed |
+| 2026-12-26 | Claude Code | Allergy and Hinglish wording, the 25-intent runner with a spending cap, fixes after the first public chat, final checks | Accepted allergies typed in chat with a known limit; decided the free hosting with an uptime monitor and how P0-52 is measured; supplied the Neon and monitor screenshots |
+| 2026-12-26 | Sarvam 105B | Three runs of the 25 intents and the eight-step conversations ([docs/EVALS-25.md](docs/EVALS-25.md)) | Decided that CI counts as the full test run for the final version |
+| 2026-12-27 | Claude Code | Last changes to the documents, and the demonstration accounts | Supplied the screenshots of the live Hinglish chat |
+| At runtime | Sarvam 105B | The language model behind the Genie chat on the public site | Provisional choice, see 2026-12-24 |
+| Not recorded | ChatGPT (OpenAI) | Help with architecture reviews, technical decisions, code reviews and analysis of the evaluations | Not recorded |
+| Not recorded | Codex | One read-only audit of the repository; it wrote no project code | Not recorded |
+| Not recorded | Claude, in a separate chat | Independent reviewer: code audits, checks before deployments and advice | Decided which findings to act on |
 
 The project owner directed and reviewed the implementation decisions, the integration choices and the final verification.
 
 ## Package contents
-See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md` (decisions), `P0-TESTS.md` (58 tests: 39 `@submission`, 19 `@extended`), `tasks/` (roadmap), `schema.sql` = `db/migrations/0001_init.sql` (byte-identical), `evidence/` (3 scripts), `data/` (dataset, untrusted), `docs/` (architecture, assumptions, deviations, brief, reference review).
+See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md` (decisions), `P0-TESTS.md` (58 tests: 39 `@submission`, 19 `@extended`), `tasks/` (roadmap), `schema.sql` = `db/migrations/0001_init.sql` (byte-identical), `evidence/` (3 scripts), `data/` (dataset, untrusted), `ARCHITECTURE.md` (system and trade-offs), `docs/` (assumptions, deviations, brief, reference review).
 
 ## Status
 Built and tested locally and in continuous integration on Linux. The deployed version passed the submission suite on Render and Neon: 34 passed, 0 failed, 7 skipped (they need a database connection), 2 to do. The first request after a quiet spell (P0-52) was answered in 1.37 s, sent once after 31.5 minutes; Neon's log shows that the database was asleep and started for it. That is not a cold start of the free host, which is not measured. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.

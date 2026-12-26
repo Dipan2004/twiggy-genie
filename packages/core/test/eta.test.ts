@@ -210,7 +210,7 @@ describe('etaConfigFromEnv', () => {
       buffer_min: 0,
     });
   });
-  it('reads env.example values', () => {
+  it('reads .env.example values', () => {
     expect(
       etaConfigFromEnv({
         ETA_PREP_MODE: 'max',

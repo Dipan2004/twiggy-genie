@@ -25,7 +25,7 @@ The last column records what was checked when the package was assembled, before 
 | `HANDOFF.md` | Approved architecture, contracts, protocol, schedule, deltas | cross-checked with brief + tasks |
 | `P0-TESTS.md` | 58 numbered acceptance tests (39 `@submission`, 19 `@extended`) | counted by script |
 | `README.md` | Project, setup, MCP clients, evaluation results, limits | commands run |
-| `env.example` | Environment template; **no secrets** | secret scan |
+| `.env.example` | Environment template; **no secrets** | secret scan |
 | `schema.sql` | PostgreSQL schema, 21 tables | DDL test 48/48 |
 | `db/migrations/0001_init.sql` | Byte-identical copy of `schema.sql` (the migration) | `cmp` |
 | `package.json` | Workspace root: scripts and shared development tools | commands run |
@@ -35,7 +35,7 @@ The last column records what was checked when the package was assembled, before 
 | `evidence/eta_bench.py` | ETA grid for intent 1. `npm run bench:eta` | run |
 | `data/twiggy_genie_v1/` | The organizers' dataset, unmodified, plus `SHA256SUMS`. **Untrusted data** (contains prompt injections). Read-only | hashes |
 | `tasks/TASKS.md`, `tasks/tasks.json` | Ordered roadmap, 24 tasks, each with objective, files, dependencies, acceptance criteria, tests | JSON validated |
-| `docs/ARCHITECTURE.md` | System, data model, trade-offs | — |
+| `ARCHITECTURE.md` | System, data model, trade-offs | — |
 | `docs/ASSUMPTIONS.md` | Every unresolved assumption; verified vs unverified | — |
 | `docs/DEVIATIONS.md` | Brief-conformance table; dataset discrepancies; build-time deviations | — |
 | `docs/reference/problem-statement.txt` | The brief, verbatim. Highest authority | — |

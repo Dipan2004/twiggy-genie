@@ -178,7 +178,7 @@
       "tier": "mandatory",
       "files": [
         "apps/server/",
-        "docs/ARCHITECTURE.md (record decision)",
+        "ARCHITECTURE.md (record decision)",
         "docs/DEVIATIONS.md (if any)"
       ],
       "depends_on": [
@@ -189,7 +189,7 @@
         "Interactive transaction works through the chosen pool on the chosen host; 20 parallel CAS attempts yield exactly one winner",
         "/healthz does not touch the database",
         "First request after >= 31 min idle measured and recorded (target < 10 s)",
-        "Decision (Vercel+Neon, else Render free+Neon+external pinger, else Cloud Run) written to docs/ARCHITECTURE.md with the measurements"
+        "Decision (Vercel+Neon, else Render free+Neon+external pinger, else Cloud Run) written to ARCHITECTURE.md with the measurements"
       ],
       "tests": [
         "P0-08a",
@@ -581,7 +581,7 @@
       "tier": "mandatory",
       "files": [
         "vercel.json or Dockerfile (per host)",
-        "docs/ARCHITECTURE.md"
+        "ARCHITECTURE.md"
       ],
       "depends_on": [
         "T12",
@@ -641,7 +641,7 @@
       "tier": "mandatory",
       "files": [
         "README.md",
-        "docs/ARCHITECTURE.md",
+        "ARCHITECTURE.md",
         "docs/EVALS.md",
         "docs/ASSUMPTIONS.md",
         "docs/DEVIATIONS.md"
@@ -725,7 +725,7 @@
       ],
       "acceptance_criteria": [
         "Repository is public and was created after the brief unlocked",
-        "No secrets or tokens committed (grep the history and tree); env.example only",
+        "No secrets or tokens committed (grep the history and tree); .env.example only",
         "pnpm test:ddl, verify:dataset, test:unit, test:submission (deployed), test:extended all re-run and results recorded",
         "Tag the release; on Dec 27 re-run the submission suite once against production and submit"
       ],

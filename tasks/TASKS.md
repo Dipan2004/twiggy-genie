@@ -98,7 +98,7 @@ Schedule (HANDOFF §12): build target complete Thu Dec 24; integration/deploy Fr
 
 **Objective.** Pick host and MCP SDK variant from evidence: hello-world MCP (bearer, stateless) plus /healthz plus one interactive Neon transaction and a 20-way compare-and-set race. Time-box: MCP transport 90 min, hosting 2 h total.
 
-**Files / modules:** `apps/server/`, `docs/ARCHITECTURE.md (record decision)`, `docs/DEVIATIONS.md (if any)`
+**Files / modules:** `apps/server/`, `ARCHITECTURE.md (record decision)`, `docs/DEVIATIONS.md (if any)`
 
 **Depends on:** T01
 
@@ -107,7 +107,7 @@ Schedule (HANDOFF §12): build target complete Thu Dec 24; integration/deploy Fr
 - Interactive transaction works through the chosen pool on the chosen host; 20 parallel CAS attempts yield exactly one winner
 - /healthz does not touch the database
 - First request after >= 31 min idle measured and recorded (target < 10 s)
-- Decision (Vercel+Neon, else Render free+Neon+external pinger, else Cloud Run) written to docs/ARCHITECTURE.md with the measurements
+- Decision (Vercel+Neon, else Render free+Neon+external pinger, else Cloud Run) written to ARCHITECTURE.md with the measurements
 
 **Tests:** P0-08a, P0-08c, P0-53
 
@@ -323,7 +323,7 @@ Schedule (HANDOFF §12): build target complete Thu Dec 24; integration/deploy Fr
 
 **Objective.** Public URL on the host chosen by the spike; migrate and seed Neon; run the full submission suite against it.
 
-**Files / modules:** `vercel.json or Dockerfile (per host)`, `docs/ARCHITECTURE.md`
+**Files / modules:** `vercel.json or Dockerfile (per host)`, `ARCHITECTURE.md`
 
 **Depends on:** T12, T16
 
@@ -358,7 +358,7 @@ Schedule (HANDOFF §12): build target complete Thu Dec 24; integration/deploy Fr
 
 **Objective.** Replace the starter README with the submission README: what it is, how to get a test token, how to connect a client, eval results, limits; finalise ARCHITECTURE.md; prepare walkthrough answers.
 
-**Files / modules:** `README.md`, `docs/ARCHITECTURE.md`, `docs/EVALS.md`, `docs/ASSUMPTIONS.md`, `docs/DEVIATIONS.md`
+**Files / modules:** `README.md`, `ARCHITECTURE.md`, `docs/EVALS.md`, `docs/ASSUMPTIONS.md`, `docs/DEVIATIONS.md`
 
 **Depends on:** T17, T18
 
@@ -413,7 +413,7 @@ Schedule (HANDOFF §12): build target complete Thu Dec 24; integration/deploy Fr
 
 **Acceptance criteria:**
 - Repository is public and was created after the brief unlocked
-- No secrets or tokens committed (grep the history and tree); env.example only
+- No secrets or tokens committed (grep the history and tree); .env.example only
 - pnpm test:ddl, verify:dataset, test:unit, test:submission (deployed), test:extended all re-run and results recorded
 - Tag the release; on Dec 27 re-run the submission suite once against production and submit
 

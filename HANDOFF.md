@@ -56,7 +56,8 @@ data/               twiggy_genie_v1/* + SHA256SUMS   (read-only)
 evidence/           the three verification scripts, unchanged (see §3.1)
 tests/submission/   @submission suite (P0-TESTS.md)
 tests/extended/     @extended suite
-docs/               ARCHITECTURE.md, ASSUMPTIONS.md, DEVIATIONS.md, EVALS.md, THREATS.md, eta-bench.md
+ARCHITECTURE.md     architecture and trade-offs
+docs/               ASSUMPTIONS.md, DEVIATIONS.md, EVALS.md, THREATS.md, eta-bench.md
 ```
 
 ### 3.1 Evidence scripts are part of the pipeline (not throwaway)
@@ -180,7 +181,7 @@ Do on **Day 1, time-boxed to 2 hours total**, using a hello-world that includes:
 1. **Vercel Hobby + Neon free** if: the MCP endpoint works under both client eras (S1 rows 1, 3, 4, 5), the transaction works, and the first request after ≥ 31 min idle returns < 10 s. Caveat: Hobby is non-commercial; a hackathon entry is plausibly fine, owner accepts the risk.
 2. Else **Render free (Node, `@hono/node-server`) + Neon free + free external uptime pinger** hitting `/healthz` every ≤ 10 min (no DB touch). Free web services spin down after 15 min idle and take ~1 min to wake [V]; the pinger prevents that.
 3. Else **Cloud Run** free tier if the owner has a card (free tier request-based; card required [V]).
-Do **not** add a keep-alive that queries Neon (0.25 CU × 730 h ≈ 182 CU-h > 100 CU-h/month [V]). Do not use Supabase free (pauses after 7 days of low activity [V]) or HF Spaces. Record the chosen host in `docs/ARCHITECTURE.md`.
+Do **not** add a keep-alive that queries Neon (0.25 CU × 730 h ≈ 182 CU-h > 100 CU-h/month [V]). Do not use Supabase free (pauses after 7 days of low activity [V]) or HF Spaces. Record the chosen host in `ARCHITECTURE.md`.
 
 ---
 
