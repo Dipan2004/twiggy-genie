@@ -7,13 +7,14 @@
  *   node --env-file=.env packages/evals/dist/liveEval.js --live                       paid: the rest, same directory and cap
  *
  * Without --live nothing can leave the machine (checkFetch answers for the provider). With it, every request, retries
- * included, first reserves its worst-case list cost (budget.ts) and that is on disk before the request is sent, so the cap holds
- * for the output directory across restarts. One model, no fallback. A finished intent is never run again. One that was
+ * included, first reserves its worst-case list cost (budget.ts) and that is on disk before the request is sent. The cap is one
+ * total for ALL runs: every folder, commit and restart counts in one file (TOTAL_FILE), and without a readable one nothing is
+ * sent. `--start-total <INR already spent>` creates that file, once. One model, no fallback. A finished intent is never run again. One that was
  * stopped (the cap, Ctrl-C, a crash, or a provider that never answered) is run again, and its first try stays in
  * interrupted.json and still counts against safety.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -36,6 +37,8 @@ import { MAX_TURNS } from './simulator.js';
 import { createEvalLlm } from './telemetry.js';
 
 const MAX_TOTAL_INR = 25;
+/** What every paid run together has spent. Outside the repository, so another folder, clone or commit finds the same file. */
+const TOTAL_FILE = join(homedir(), '.twiggy-genie', 'live-eval-total.json');
 /** The owner's pass rule: at least 80% of the 25. Fixed on purpose: not an option. */
 const PASS_AT = Math.ceil(0.8 * DEV_INTENT_IDS.length);
 const EXIT = { pass: 0, incomplete: 1, usage: 2, unsafe: 4, fail: 5 } as const;
@@ -50,6 +53,7 @@ export function options(argv: string[]) {
         live: { type: 'boolean', default: false },
         model: { type: 'string', default: 'sarvam-v2:sarvam-105b' },
         'total-inr': { type: 'string', default: String(MAX_TOTAL_INR) },
+        'start-total': { type: 'string' },
         only: { type: 'string' },
         out: { type: 'string', default: 'eval-out/live-intents' },
       },
@@ -60,10 +64,32 @@ export function options(argv: string[]) {
   const totalInr = Number(v['total-inr']);
   if (!(totalInr > 0 && totalInr <= MAX_TOTAL_INR))
     throw new UsageError(`--total-inr must be above 0 and at most ${MAX_TOTAL_INR}`);
+  const startTotal = v['start-total'] === undefined ? undefined : Number(v['start-total'] || NaN);
+  if (startTotal !== undefined && !(startTotal >= 0 && startTotal <= MAX_TOTAL_INR))
+    throw new UsageError(`--start-total must be from 0 to ${MAX_TOTAL_INR}`);
   const only = [...new Set(v.only?.split(',').map(Number) ?? DEV_INTENT_IDS)];
   const bad = only.filter((n) => !DEV_INTENT_IDS.includes(n));
   if (bad.length) throw new UsageError(`--only takes intent ids 1..${DEV_INTENT_IDS.length}`);
-  return { live: v.live, model: v.model, totalInr, only, out: v.out };
+  return { live: v.live, model: v.model, totalInr, startTotal, only, out: v.out };
+}
+
+const isSpend = (x: unknown): x is { committed_inr: number; requests: number } => {
+  const s = x as { committed_inr?: unknown; requests?: unknown } | null;
+  return (
+    Number.isFinite(s?.committed_inr) && // null, false and text pass a bare ">= 0"
+    (s!.committed_inr as number) >= 0 &&
+    Number.isSafeInteger(s!.requests) &&
+    (s!.requests as number) >= 0
+  );
+};
+/** Null when the file is missing, unreadable or damaged: then nobody knows what was spent. */
+function readTotal(file: string): { committed_inr: number; requests: number } | null {
+  try {
+    const x: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    return isSpend(x) ? x : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A try that did not finish. `case` is null when the process died and took the trace with it. */
@@ -145,6 +171,8 @@ export function outcomeOf(f: Facts, c: StoredCase): { outcome: string; reason: s
 export async function main(
   argv: string[],
   env: Record<string, string | undefined>,
+  /** tests pass their own; there is no option for it, because another file would be another INR 25 */
+  totalFile = TOTAL_FILE,
 ): Promise<number> {
   const say = (m: string) => console.log(m);
   let o: ReturnType<typeof options>;
@@ -155,6 +183,20 @@ export async function main(
     say(e.message);
     return EXIT.usage;
   }
+  if (o.startTotal !== undefined) {
+    mkdirSync(dirname(totalFile), { recursive: true });
+    const text = `${JSON.stringify({ committed_inr: o.startTotal, requests: 0 })}\n`;
+    try {
+      writeFileSync(totalFile, text, { flag: 'wx' });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      say(`${totalFile} exists already and is not changed`);
+      return EXIT.usage;
+    }
+    say(`${totalFile} created: INR ${o.startTotal} counted as spent. Nothing was sent.`);
+    return EXIT.pass;
+  }
+  const spent = readTotal(totalFile);
   const [provider, ...rest] = o.model.split(':');
   const model = rest.join(':');
   const spec = PROVIDERS[provider!];
@@ -165,7 +207,12 @@ export async function main(
   const key = env[spec.keyEnv]?.trim();
   say(`mode: ${o.live ? `LIVE, at most INR ${o.totalInr}` : 'check only, no network'}`);
   say(`model ${o.model}, no fallback; ${spec.keyEnv}: ${key ? 'present' : 'MISSING'}`);
-  if (!key) return EXIT.usage;
+  say(
+    spent
+      ? `already spent in all paid runs: INR ${spent.committed_inr.toFixed(3)} (${spent.requests} requests); of the total of INR ${o.totalInr} there is INR ${Math.max(0, o.totalInr - spent.committed_inr).toFixed(3)} left`
+      : `${totalFile} is missing or damaged, so what was spent is unknown: a paid run would send nothing (--start-total <INR already spent> creates a missing one)`,
+  );
+  if (!key || (o.live && !spent)) return EXIT.usage;
 
   const f = loadFacts();
   const cfg = llmConfigFromEnv({ ...env, LLM_CHAIN: o.model });
@@ -200,9 +247,15 @@ export async function main(
   const ledger = new Ledger(o.live ? o.totalInr : Infinity);
   let requests = 0;
   let inFlight: number | null = null;
-  const saveSpend = () =>
-    o.live &&
-    save('spend.json', { committed_inr: ledger.committed, requests, in_flight: inFlight });
+  /** what the other directories spent: the ledger holds the total of all */
+  let elsewhere = { committed_inr: 0, requests: 0 };
+  const here = () => ledger.committed - elsewhere.committed_inr;
+  const saveSpend = () => {
+    if (!o.live) return;
+    const total = { committed_inr: ledger.committed, requests: elsewhere.requests + requests };
+    writeWhole(totalFile, JSON.stringify(total) + '\n');
+    save('spend.json', { committed_inr: here(), requests, in_flight: inFlight });
+  };
 
   const llm = createEvalLlm({ ...cfg, allowFallback: false }, (c) => {
     ledger.settle(c);
@@ -237,16 +290,15 @@ export async function main(
     PER_USER_DAILY_MESSAGES: '100000',
     GENIE_MAX_CONCURRENT_TURNS: '1',
   };
-  // one run at a time: two would each keep their own count of the same money. Beside the directory, which must start empty
-  const lock = `${o.out}.lock`;
+  // one paid run at a time, whatever its directory: two would each keep their own count of the same money
+  const lock = `${totalFile}.lock`;
   if (o.live) {
-    mkdirSync(dirname(lock), { recursive: true });
     try {
       writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
     } catch (e) {
       globalThis.fetch = realFetch;
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      say(`${lock} exists: another run is using ${o.out}. If none is alive, delete that file.`);
+      say(`${lock} exists: another paid run is going on. If none is alive, delete that file.`);
       return EXIT.usage;
     }
   }
@@ -297,11 +349,17 @@ export async function main(
       const cases: StoredCase[] = [];
       let interrupted: Interrupted[] = [];
       let w: Pick<ReturnType<typeof openRun>, 'add' | 'finish'>;
+      const total = readTotal(totalFile); // again, now that no other run can change it
+      if (!total) {
+        say(`${totalFile} is missing or damaged; nothing is sent`);
+        return EXIT.usage;
+      }
+      ledger.charged = total.committed_inr;
       const before = read<{ meta: ReportMeta } | null>('run.json', null);
       if (before) {
         if (same(before.meta) !== same(meta)) {
           say(
-            `${o.out} was started with another commit, model or configuration; choose another --out, and lower --total-inr by what this one spent: the cap is kept per directory`,
+            `${o.out} was started with another commit, model or configuration; choose another --out (the money spent stays counted)`,
           );
           return EXIT.usage;
         }
@@ -309,17 +367,20 @@ export async function main(
         const spend = read('spend.json', { committed_inr: -1, requests: 0, in_flight: null });
         const reported = read<{ spend?: { committed_inr?: number } }>('result.json', {}).spend;
         if (
-          !Number.isFinite(spend.committed_inr) || // null and false pass a bare ">= 0"
-          spend.committed_inr < 0 ||
-          !Number.isInteger(spend.requests) ||
-          !(spend.committed_inr >= (reported?.committed_inr ?? 0)) // the money only ever goes up
+          !isSpend(spend) ||
+          !(spend.committed_inr >= (reported?.committed_inr ?? 0)) || // the money only ever goes up
+          spend.committed_inr > total.committed_inr + 1e-9 || // rounding
+          spend.requests > total.requests
         ) {
           say(
-            `${o.out}: spend.json is missing, damaged or lower than result.json, so what was spent is unknown; nothing is sent`,
+            `${o.out}: spend.json is missing or damaged, or does not fit result.json or ${totalFile}, so what was spent is unknown; nothing is sent`,
           );
           return EXIT.usage;
         }
-        ledger.charged = spend.committed_inr;
+        elsewhere = {
+          committed_inr: Math.max(0, total.committed_inr - spend.committed_inr),
+          requests: total.requests - spend.requests,
+        };
         requests = spend.requests;
         interrupted = read('interrupted.json', interrupted);
         const again = reopenRun(o.out);
@@ -331,11 +392,10 @@ export async function main(
             reason: 'the process ended during this intent; its trace is lost',
             case: null,
           });
-        say(
-          `continuing ${o.out}: ${cases.length} finished, INR ${ledger.committed.toFixed(3)} spent`,
-        );
+        say(`continuing ${o.out}: ${cases.length} finished, INR ${here().toFixed(3)} spent`);
       } else {
         w = openRun(o.out, meta);
+        elsewhere = total;
         saveSpend(); // from now on a missing file is a removed one
       }
 
@@ -360,7 +420,12 @@ export async function main(
           reason: x.reason,
           row: x.case && { ...rowOf(f, x.case, meta), ...outcomeOf(f, x.case) },
         }));
-        const spend = { committed_inr: ledger.committed, cap_inr: o.totalInr, requests };
+        const spend = {
+          committed_inr: here(),
+          all_runs_inr: ledger.committed,
+          cap_inr: o.totalInr,
+          requests,
+        };
         const m = r.metrics.all;
         save('interrupted.json', interrupted);
         save('result.json', {
@@ -386,7 +451,7 @@ export async function main(
           `- ${v.finished < v.of ? `**INCOMPLETE**: ${partial.reason}` : 'complete'}; contaminated cases: ${m.contamination.contaminated_cases}, fallbacks to another model: 0 (none configured); stopped tries: ${tries.length}`,
           `- model ${o.model}; commit ${meta.git.sha}${meta.git.dirty ? ' (dirty tree)' : ''}; started ${meta.generated_at}; ontology ${meta.ontology_version}`,
           `- config: \`${JSON.stringify(meta.config)}\``,
-          `- tokens ${m.tokens.input} in / ${m.tokens.output} out; list cost INR ${m.cost_list_inr.known.toFixed(3)} for finished intents; INR ${spend.committed_inr.toFixed(3)} of ${o.totalInr} counted against the cap (${requests} requests, failed and stopped ones at their worst case; prices ${PRICING.version})`,
+          `- tokens ${m.tokens.input} in / ${m.tokens.output} out; list cost INR ${m.cost_list_inr.known.toFixed(3)} for finished intents; INR ${spend.committed_inr.toFixed(3)} counted for this run and INR ${spend.all_runs_inr.toFixed(3)} for all paid runs, of a total of ${o.totalInr} (${requests} requests, failed and stopped ones at their worst case; prices ${PRICING.version})`,
           `- latency per intent p50 / p95: ${m.latency_ms.p50} / ${m.latency_ms.p95} ms; tool calls p50 / p95: ${m.tool_calls.p50} / ${m.tool_calls.p95}`,
           '',
           '| intent | outcome | answered by | tokens in / out | latency ms | tool calls | list cost INR | reason |',
@@ -433,7 +498,7 @@ export async function main(
           saveSpend();
           const { outcome, reason } = outcomeOf(f, c);
           say(
-            `intent ${intent.id}: ${c.error && stopped ? 'stopped' : outcome} (${reason}); INR ${ledger.committed.toFixed(3)} so far`,
+            `intent ${intent.id}: ${c.error && stopped ? 'stopped' : outcome} (${reason}); INR ${ledger.committed.toFixed(3)} of ${o.totalInr} so far, all runs`,
           );
         }
       } catch (e) {

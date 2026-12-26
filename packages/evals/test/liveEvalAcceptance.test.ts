@@ -1,7 +1,15 @@
 /** Independent checks of the paid runner. Every "network" here is a local function; no key is real. */
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { main, verdictOf } from '../src/liveEval.js';
 import type { StoredCase } from '../src/report.js';
@@ -10,6 +18,11 @@ import { adv, attempt, ev, facts, price, stored } from './fixtures.js';
 const env = { SARVAM_API_KEY: 'sk_fake_acceptance_key_0123456789abcdef' };
 const root = mkdtempSync(join(tmpdir(), 'tg-acceptance-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+/** Stands in for the file in the home directory. Each run directory has its own here, unless a test shares one. */
+const totals = mkdtempSync(join(tmpdir(), 'tg-totals-'));
+afterAll(() => rmSync(totals, { recursive: true, force: true }));
+const totalOf = (out: string) => join(totals, `${basename(out)}.json`);
 
 /** main() against a provider that refuses every request and quotes the key and an address book back. */
 async function run(args: string[]) {
@@ -22,9 +35,11 @@ async function run(args: string[]) {
   }) as typeof fetch;
   const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
   const err = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const total = totalOf(args[args.indexOf('--out') + 1]!);
+  if (!existsSync(total)) writeFileSync(total, '{"committed_inr":0,"requests":0}');
   let code: number | 'threw';
   try {
-    code = await main(args, env);
+    code = await main(args, env, total);
   } catch {
     code = 'threw';
   } finally {
@@ -42,6 +57,7 @@ let first: Awaited<ReturnType<typeof run>>;
 function tampered(name: string, spend: string | null) {
   const dir = join(root, name);
   cpSync(base, dir, { recursive: true });
+  cpSync(totalOf(base), totalOf(dir));
   if (spend === null) rmSync(join(dir, 'spend.json'));
   else writeFileSync(join(dir, 'spend.json'), spend);
   return dir;

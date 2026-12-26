@@ -1,7 +1,15 @@
 /** The 25 intents through the real server, database and adapter. Only the provider's network is replaced, by a scripted agent. */
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { loadIntents } from '../src/intents.js';
 import { main, options, outcomeOf, verdictOf } from '../src/liveEval.js';
@@ -14,6 +22,10 @@ const env = { SARVAM_API_KEY: 'fake-key-for-this-test' };
 const realFetch = globalThis.fetch;
 const root = mkdtempSync(join(tmpdir(), 'tg-live-eval-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+/** Stands in for the file in the home directory. Each run directory has its own here, unless a test shares one. */
+const totals = mkdtempSync(join(tmpdir(), 'tg-totals-'));
+afterAll(() => rmSync(totals, { recursive: true, force: true }));
+const totalOf = (out: string) => join(totals, `${basename(out)}.json`);
 afterEach(() => {
   globalThis.fetch = realFetch;
   vi.restoreAllMocks();
@@ -84,7 +96,9 @@ async function run(
   }) as typeof fetch;
   const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
   vi.spyOn(process.stderr, 'write').mockReturnValue(true);
-  const code = await main(args, e);
+  const total = totalOf(args[args.indexOf('--out') + 1]!);
+  if (!existsSync(total)) writeFileSync(total, '{"committed_inr":0,"requests":0}');
+  const code = await main(args, e, total);
   const text = log.mock.calls.flat().join('\n');
   vi.restoreAllMocks();
   return { code, text, seen, bytes };
@@ -273,7 +287,10 @@ describe('the run', () => {
     // a copy of the directory taken while a request of the second intent is out is what a kill leaves behind
     await run(['--live', '--out', out, '--only', '1,2'], [1, 2], (n, intent) => {
       if (intent === 1) first = n;
-      else if (n === first + 2) cpSync(out, dead, { recursive: true });
+      else if (n === first + 2) {
+        cpSync(out, dead, { recursive: true });
+        cpSync(totalOf(out), totalOf(dead));
+      }
     });
     expect(json(dead, 'spend.json')).toMatchObject({ in_flight: 2, requests: first + 2 });
     const spent = json(dead, 'spend.json').committed_inr;
