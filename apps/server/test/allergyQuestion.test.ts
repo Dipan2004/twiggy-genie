@@ -360,3 +360,15 @@ it.each([
   'no allergies, delivery address is the same',
   'no allergies, use my saved address',
 ])('nobody has one: %s', (t) => expect(namesNoFood(t)).toBe(false));
+
+// "par" is "but"
+it.each([
+  'no allergies par sneha is',
+  'i dont have allergies par sneha is',
+  'but amit does par i dont have allergies',
+])('not me, but (par): %s', (t) => expect(namesNoFood(t)).toBe(true));
+it.each([
+  'no allergies par jaldi bhejo',
+  'no allergies, table par order chahiye',
+  'mujhe allergy nahi hai par spicy mat dena',
+])('nobody has one (par): %s', (t) => expect(namesNoFood(t)).toBe(false));

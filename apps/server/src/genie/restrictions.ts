@@ -670,7 +670,7 @@ const somebodyElse = (message: string): boolean => {
     rest !== said &&
     (new RegExp(`(?<!\\p{L})${PERSON}(?!\\p{L})`, 'u').test(rest) ||
       rest
-        .split(/[.,;!?()\n]|\b(?:but|and|though|although|while|lekin|magar)\b/)
+        .split(/[.,;!?()\n]|\b(?:but|and|though|although|while|lekin|magar|par)\b/)
         .some((c) => !/\b(?:what|which|whatever|if)\b/.test(c) && SOMEBODY_HAS.test(c)))
   );
 };
