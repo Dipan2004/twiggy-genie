@@ -308,7 +308,7 @@ export async function main(
       if (!o.live) {
         await runCase(deps, intents[0]!, 'approve', chatRoute);
         const q = sent[0];
-        const ok = q?.auth === true && q.tools === 8 && q.model === model;
+        const ok = !!spent && q?.auth === true && q.tools === 8 && q.model === model;
         if (q)
           say(
             `request: POST ${q.url}, key sent: ${q.auth}, model ${q.model}, tools ${q.tools}, max_tokens ${q.max}, ${q.bytes} bytes (worst case INR ${inrOf(inputTokensUpper(q.bytes), q.max)!.toFixed(3)})`,

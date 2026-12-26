@@ -451,6 +451,8 @@ export function asAnswer(text: string): string {
   const clauses = said.split(/[,.;!?\n]+|\bbut\b/);
   const until = clauses.findIndex((c) => REQUEST.test(c));
   const foods: string[] = [];
+  /** a food and then some other word: a dish ("egg curry"), or "peanuts mostly" */
+  const maybe: string[] = [];
   for (const c of until < 0 ? clauses : clauses.slice(0, until)) {
     if (/\b(?:fine|ok|okay|good|safe)\b/.test(c)) continue;
     const t = tokens(c);
@@ -459,19 +461,23 @@ export function asAnswer(text: string): string {
       if (!food) continue;
       i += food.n;
       const next = t[i];
-      if (next === undefined || JOIN.has(next) || STOP.has(next) || NOUN.has(next))
-        foods.push(food.text);
+      const alone = next === undefined || JOIN.has(next) || STOP.has(next) || NOUN.has(next);
+      (alone ? foods : maybe).push(food.text);
     }
   }
-  if (!foods.length && until < 0 && !NEGATIVE.test(said) && !readApproval(text)) {
+  // once one food makes this an answer, leaving another one out would be a missed allergy
+  if (foods.length) foods.push(...maybe);
+  if (!maybe.length && until < 0 && !NEGATIVE.test(said) && !readApproval(text)) {
     // one word each: "strawberries", "yes, mango and papaya"; two words together may be a dish ("onion rings")
     const each = said
       .replace(/^(?:(?:yes|yeah|yep|haan|ji|ok|okay|only|just)\b[ ,]*)+/, '')
       .split(/[,.;!?\n&/+]| (?:and|or|aur) /)
       .map((c) => tokens(c).filter((w) => ![STOP, SKIP, NOUN, JOIN, NO_FOOD].some((x) => x.has(w))))
       .filter((c) => c.length);
-    const unknown = (w: string) => /^\p{L}{3,}$/u.test(w) && !NOT_A_FOOD.has(w) && !foodAt([w], 0);
-    if (each.length <= 3 && each.every((c) => c.length === 1 && unknown(c[0]!)))
+    const listed = (w: string) => !!foodAt([w], 0) || ALSO.has(w);
+    const unknown = (w: string) =>
+      /^\p{L}{3,}$/u.test(w) && !NOT_A_FOOD.has(w) && !foods.some((f) => f.split(' ').includes(w)); // "sea food"
+    if (each.length <= 3 && each.every((c) => c.length === 1 && (listed(c[0]!) || unknown(c[0]!))))
       foods.push(...each.flat());
   }
   return foods.length ? `${text}. allergic to ${[...new Set(foods)].join(', ')}` : text;

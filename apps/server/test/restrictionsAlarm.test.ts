@@ -46,3 +46,15 @@ describe('a one-word answer to the allergy question', () => {
     'thanks',
   ])('no food: %s', (t) => expect(read(asAnswer(t))).toEqual([]));
 });
+
+it.each([
+  ['peanuts mostly, and eggs', 'egg peanut'],
+  ['peanuts definitely and milk', 'dairy peanut'],
+  ['prawns obviously, also eggs', 'egg shellfish'],
+  ['peanuts and mango', 'mango peanut'], // one that cannot be checked is not dropped either
+  ['peanuts, thanks', 'peanut'],
+  ['egg curry', ''], // a dish is no answer
+])('an answer to "which food?" keeps every food: %s', (text, allergens) => {
+  const r = readRestrictions(asAnswer(text));
+  expect([...r.allergens].sort().join(' ')).toBe(allergens);
+});

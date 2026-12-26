@@ -145,8 +145,10 @@ export function PreviewCardView({
       {live && card.needs_over_budget_ack && (
         <label className="check">
           <input type="checkbox" checked={over} onChange={(e) => setOver(e.target.checked)} /> I
-          know this is{' '}
-          {card.over_budget_by_inr === undefined ? '' : `${inr(card.over_budget_by_inr)} `}
+          know{' '}
+          {card.over_budget_by_inr === undefined
+            ? 'the limit of this order is'
+            : `this is ${inr(card.over_budget_by_inr)}`}{' '}
           over my budget. This is for this order only; my saved budget stays the same.
         </label>
       )}

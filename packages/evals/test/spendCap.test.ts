@@ -453,6 +453,9 @@ describe('5. the total of all runs', () => {
     // the check without --live says what is spent and what is left
     await main(['--out', join(root, 'check')], env, total);
     expect(log.mock.calls.flat().join('\n')).toMatch(/INR 3\.500 .*INR 21\.500 left/);
+    log.mockClear();
+    expect(await main(['--out', join(root, 'check')], env, join(totals, 'none.json'))).toBe(1);
+    expect(log.mock.calls.flat().join('\n')).toMatch(/NOT READY/);
     log.mockRestore();
   });
 });

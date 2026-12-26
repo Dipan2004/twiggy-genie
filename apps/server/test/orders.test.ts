@@ -533,6 +533,19 @@ describe('budget caps (P0-19, P0-20, P0-22, P0-23, P0-24)', () => {
         .high_value_ok,
     ).toBe(true);
   });
+  it.each([500, 700])(
+    'a limit above the budget and a total of 500 within budget %i: a confirmation, no amount',
+    async (budget) => {
+      const { u, d } = await ready(500, { budget });
+      await add(u, d, { mode: 'set', quantity: 1, order_cap_inr: 2000 });
+      const p = await pv(u);
+      expect(p).toMatchObject({
+        requires_over_budget_confirmation: true,
+        over_budget_by_inr: null,
+      });
+      expect(p.next_step).toMatch(/confirm_over_budget=true \(this order's cap/);
+    },
+  );
   it('when both confirmations are needed, each one alone is refused and both together place it', async () => {
     const { u, d } = await ready(2500, { budget: 500 });
     await add(u, d, { mode: 'set', quantity: 1, order_cap_inr: 3000 });

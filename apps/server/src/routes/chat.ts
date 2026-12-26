@@ -459,7 +459,10 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
             line_total_inr: i.line_total_inr,
           })),
           needs_over_budget_ack: p.needs_over_budget_ok,
-          ...(p.needs_over_budget_ok ? { over_budget_by_inr: p.over_budget_by_inr } : {}),
+          // no amount when only the limit, and not the total, is above the saved budget
+          ...(p.needs_over_budget_ok && (p.over_budget_by_inr ?? 0) > 0
+            ? { over_budget_by_inr: p.over_budget_by_inr }
+            : {}),
           needs_high_value_ack: p.needs_high_value_ok,
           safety,
         };
