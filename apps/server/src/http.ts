@@ -79,6 +79,8 @@ export async function readJson(c: Context): Promise<unknown> {
 
 /** Parse with a Zod schema; the 400 lists paths and messages, never the submitted values. */
 export function parse<T>(schema: ZodType<T>, input: unknown): T {
+  // an address (query or path) does not pass through readJson
+  if (hasBadText(input)) throw new HttpError(400, 'VALIDATION', BAD_TEXT);
   const r = schema.safeParse(input);
   if (r.success) return r.data;
   throw new HttpError(400, 'VALIDATION', 'Invalid request', {

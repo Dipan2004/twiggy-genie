@@ -425,3 +425,18 @@ describe('5. the allergy question', () => {
     },
   );
 });
+
+it.each([
+  '?dish_query=panner%00',
+  '?query=%00',
+  '?cuisine=a%00',
+  '?city=%00',
+  '/%00/menu',
+  '/R001/menu?x%00=1',
+])('a NUL character is a 400: /api/restaurants%s', async (path) => {
+  const { token } = await mintAgentToken(h.pool, (await person()).id, 600);
+  const r = await call(h, 'GET', `/api/restaurants${path}`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  expect([r.status, r.json.error.code]).toEqual([400, 'VALIDATION']);
+});

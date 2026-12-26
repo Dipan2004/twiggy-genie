@@ -173,7 +173,7 @@ Brief is silent on tool **argument** signatures; the shapes in `HANDOFF.md` §4.
 
 2026-12-25 · T13 · RETRY DOUBLED A CART CHANGE. Retry after a dropped connection sent the message as a new one, so one dosa became two. Fixed: `client_message_id`, a stored finished turn and derived request ids; no migration. Known limits: a retry after the cart's five-minute request-id window, a different choice by the model after a crash, and a message typed again by hand. Evidence: `apps/server/test/genieRetry.test.ts`.
 
-2026-12-25 · T06, T07, T16 · NUL CHARACTER GAVE A 500. PostgreSQL cannot store U+0000. FIXED (`080cc19`): in client text it is a 400 over HTTP and `VALIDATION` over MCP, with an audit row that leaves out the arguments; one written by the model is dropped when the turn is saved.
+2026-12-25 · T06, T07, T16 · NUL CHARACTER GAVE A 500. PostgreSQL cannot store U+0000. FIXED (`080cc19`): in client text it is a 400 over HTTP and `VALIDATION` over MCP, with an audit row that leaves out the arguments; one written by the model is dropped when the turn is saved. The search words in the address of `GET /api/restaurants` were missed and still gave a 500 until 2026-12-26; they are a 400 now.
 
 2026-12-26 · T10, T17, T19 · SUPERSEDES two 2026-12-22 entries (T07 argument aliases, T08 no `/api/restaurants`). Approved with the T1 to T20 plan: `qty` is accepted for `quantity` (refused if both are given and differ), `restaurant_id` on `add_to_cart` is a check only (refused if the dish belongs elsewhere), `spice_max` filters dishes, and `GET /api/restaurants` with `/:id/menu` are read-only. Budget and approval keys still have no alias; there are still eight tools · none
 
