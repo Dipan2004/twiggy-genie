@@ -45,7 +45,7 @@ The brief's words are in `docs/reference/problem-statement.txt`. "Local" names t
 ## Tasks
 | Task | Status | Commit | Evidence |
 |---|---|---|---|
-| T1 First deployment | Deployed, final version | `6d0f1d2`, now `94c8a7b` | https://twiggy-genie-9p61.onrender.com, see "Final version" below. The service stays on the free plan with an uptime monitor on `/healthz` every 5 minutes (owner, 2026-12-26). A cold start of the free service is not measured; another check saw over a minute and 502 errors. P0-52 is not proven: see "P0-52" below |
+| T1 First deployment | Deployed, final version | `6d0f1d2`, now `94c8a7b` | https://twiggy-genie-9p61.onrender.com, see "Final version" below. The service stays on the free plan with an uptime monitor on `/healthz` every 5 minutes (owner, 2026-12-26). A cold start of the free service is not measured; another check saw over a minute and 502 errors. P0-52 is proven for a sleeping database: see "P0-52" below |
 | T2 Exact, single-turn consent | Accepted locally | `ecec779`, `b78f202`, `d8f639a` | `acceptance/consent.test.ts` (49 tests), first rejected with three defects; `approvalTurn.test.ts` |
 | T3 Complete tool output, allergens per dish | Accepted locally | `9021b2d` | `acceptance/ordersAndOutput.test.ts` |
 | T4 Allergy words | Accepted locally | `0df4466` | `acceptance/accountsAndTokens.test.ts`, `ontology.test.ts`; some spellings written apart ("soy bean") still block every dish, being added; the seed hash is unchanged, so no reseed |
@@ -141,7 +141,18 @@ One conversation on `af0f15b`, 2026-12-26 17:31 to 17:32 IST, throwaway vegetari
 Cause: the model. Our instructions ask for a new preview before ordering and after a swap, but do not say so for a question about the total or after a new allergy. From the code, not tried: a plain "yes" at that point would not have been taken as approval, because other things were said since the last preview. No needless question about diet or allergies was asked.
 
 ## P0-52: first request after a quiet spell
-**Not proven: not a valid cold measurement.** Sent once, on `af0f15b`, with the monitor on. It was meant to find Neon asleep and Render awake, but Neon was already awake. **Not a cold start of the free service either.** A second single try on `94c8a7b` is planned after this file was last changed; unless a result is written here, count it as not proven. Procedure: `DEPLOYMENT.md`, step 7.
+**Proven for a sleeping database, on the second try: 200 in 1,366 ms** (target: under 10 s). Neon was asleep and Render awake. **Not a cold start of the free service**, which is not measured. Procedure: `DEPLOYMENT.md`, step 7.
+
+### Second try, `94c8a7b`: valid
+| Item | Value |
+|---|---|
+| Quiet period (IST) | 2026-12-26 23:08:03 to 23:39:33, 31.5 minutes. Last API request before it: about 23:03:30 |
+| `POST /api/eval/token` sent (IST), status, time taken | 23:39:33, 200 with a token, **1,366 ms**. Sent once |
+| Neon compute just before: suspended? | **Yes.** Neon's System operations (owner's screenshot, IST, to the minute): suspended 23:08, **started 23:39** (416 ms), nothing in between, suspended 23:45 |
+| Monitor | Its checks in this period were not recorded. Render was awake: waking it takes about a minute, and the answer took 1.4 s |
+
+### First try, `af0f15b`: not valid
+Sent once, with the monitor on, but Neon was already awake.
 
 | Item | Value |
 |---|---|

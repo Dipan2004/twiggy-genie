@@ -2,7 +2,7 @@
 
 Order food from any AI assistant over MCP. India AI Open, Round 2, AI Engineer (Build). Submission: **2026-12-27**.
 
-Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). Deployed commit: `94c8a7b` (2026-12-26). Later commits change documents only. What was checked there, and the brief's requirements with their evidence: [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). It runs on free plans (Render and Neon); see "Load and hosting" under Known limits. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
+Public URL: https://twiggy-genie-9p61.onrender.com (MCP endpoint: `/mcp`). Deployed commit: `94c8a7b` (2026-12-26). Later commits change documents only. What was checked there, and the brief's requirements with their evidence: [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md). How it is built: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). It runs on free plans (Render and Neon); see "Load and hosting" under Known limits. A 4-minute walkthrough: [docs/DEMO.md](docs/DEMO.md).
 
 ## What it is
 1. **Twiggy Commerce API** — restaurants, menus, carts, orders, order-status simulator, seeded from the dataset (120 restaurants, 3,000 dishes, 40 intents).
@@ -61,7 +61,7 @@ Carts and orders change only through the MCP tools.
 **One test is timing-sensitive** and can fail on a busy laptop: "every chat turn ends while outside clients fill /mcp and its queue" (`apps/server/test/mcpGate.test.ts`). It lets waiting clients queue for 1.5 seconds while three chats finish. On 2026-12-26 it failed on ours in larger test runs started at 01:23, 10:13 and 17:41 IST. With its file run alone it passed at 17:55 and failed at 18:47. We did not loosen it.
 
 ## Connect an MCP client
-The endpoint is `/mcp` (Streamable HTTP). Every request needs `Authorization: Bearer <token>`. The examples use the local server; for a deployment, change `MCP_URL`.
+The endpoint is `/mcp` (Streamable HTTP). Every request needs `Authorization: Bearer <token>`. The examples use the public server; for a local one, set `MCP_URL` to `http://localhost:3000`.
 
 **1. Get a test token.** `POST /api/eval/token` creates a new user with the given profile and returns `{"token":"…"}`. It needs no login, and the token lasts 72 hours by default. `diet` is `veg`, `jain`, `eggetarian` or `nonveg`; `budget` is in rupees.
 
@@ -69,7 +69,7 @@ The endpoint is `/mcp` (Streamable HTTP). Every request needs `Authorization: Be
 
 Bash:
 ```
-MCP_URL=http://localhost:3000
+MCP_URL=https://twiggy-genie-9p61.onrender.com   # local server: http://localhost:3000
 curl -s -X POST "$MCP_URL/api/eval/token" -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 TOKEN='<token from the response>'
@@ -78,7 +78,7 @@ npx -y @modelcontextprotocol/inspector@2.13.0 --cli "$MCP_URL/mcp" --transport h
 ```
 PowerShell:
 ```powershell
-$MCP_URL = 'http://localhost:3000'
+$MCP_URL = 'https://twiggy-genie-9p61.onrender.com'   # local server: 'http://localhost:3000'
 $TOKEN = (Invoke-RestMethod "$MCP_URL/api/eval/token" -Method Post -ContentType application/json -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}').token
 npx -y '@modelcontextprotocol/inspector@2.13.0' --cli "$MCP_URL/mcp" --transport http --header "Authorization: Bearer $TOKEN" --method tools/list
 ```
@@ -95,6 +95,17 @@ npx -y '@modelcontextprotocol/inspector@2.13.0' --cli "$MCP_URL/mcp" --transport
 When the server refuses a call, the result has `isError: true` and the reason as JSON in its text: `{"error":{"code":"…","message":"…"}}`.
 
 Tested so far: Inspector's command line, locally and on the public URL, and the official TypeScript SDK, versions 1 and 2, locally. Not tested: Inspector's web page, Claude Desktop, Cursor and Claude Code. People who sign up on the web app can create their own MCP token in their profile. It lasts 30 days, is shown once, and can be revoked there; signing out does not revoke it.
+
+## Bonus: Hinglish
+Genie understands Hinglish (Hindi in Latin letters) and answers in it. One conversation on the public site, version `94c8a7b`, 2026-12-26 at about 23:54 IST, from the project owner's screenshots:
+- "bhai 400 ke andar biryani dikhao" ("show me biryani under 400") searched and listed biryanis from ₹286 to ₹343.
+- The preview, for one biryani at ₹286, showed "Limit for this order: ₹400" and the peanut allergy saved on the profile. Genie asked for the confirmation in Hinglish.
+- "krde order" ("place the order") was refused, because it is not an approval the server knows. The "yes" typed next was not enough either: something else had been said since the preview. Genie asked for "yes, place the order".
+- The **Approve** button then placed one order for the ₹286 shown.
+
+**Limits**
+- **Approval is in English only.** "haan", "krde order" and similar words never place an order. Press **Approve**, or type "yes" right after the preview. If anything else was said since, type "yes, place the order".
+- This is one conversation, not a test of quality. No Hindi speaker has checked the Hinglish phrases, and an allergy typed in Hinglish can be missed: save it on the profile. Ordering in Hindi script is not tested.
 
 ## Evaluation results
 The 25 sample intents on a real model (`sarvam-105b`), on a local server, 2026-12-26. Three full runs, each on a different version: `af0f15b`; `85f9f7a`, with changed instructions and a filter on Genie's replies; and `94c8a7b`, with that filter corrected. Every request, result and failure: [docs/EVALS-25.md](docs/EVALS-25.md).
@@ -173,7 +184,7 @@ These rules hold for every client: allergens and diet are checked by the server,
 - What was typed in chat holds for that conversation only. If the server stops in the middle of that message, it is lost and has to be said again.
 - The cart panel marks dishes using the saved profile only. A dish that conflicts with an allergy typed in chat is still refused at preview and order, but the panel does not mark it.
 - Doubt blocks. "Allergic to eggs, biryani please" also blocks biryani, and an allergen the dataset does not cover, such as macadamia, blocks every dish.
-- No Hindi speaker has checked the Hinglish phrases. A plain "haan" never places an order; "yes" or the Approve button does.
+- No Hindi speaker has checked the Hinglish phrases. A plain "haan" never places an order; the Approve button does, or a "yes" right after the preview.
 
 **Spending limits**
 - Right after Genie says your cart is over your limit, an amount alone ("800") becomes the new limit. The server recognises that sentence by its words, so if the model writes a similar one by itself, the next amount alone is also taken as the limit. Nothing is ordered by this.
@@ -213,6 +224,6 @@ The project owner directed and reviewed the implementation decisions, the integr
 See `docs/PACKAGE_CONTENTS.md`. Short version: `AGENTS.md` (rules), `HANDOFF.md` (decisions), `P0-TESTS.md` (58 tests: 39 `@submission`, 19 `@extended`), `tasks/` (roadmap), `schema.sql` = `db/migrations/0001_init.sql` (byte-identical), `evidence/` (3 scripts), `data/` (dataset, untrusted), `docs/` (architecture, assumptions, deviations, brief, reference review).
 
 ## Status
-Built and tested locally and in continuous integration on Linux. The deployed version passed the submission suite on Render and Neon: 34 passed, 0 failed, 7 skipped (they need a database connection), 2 to do. The first request after a quiet spell (P0-52) is not proven: our one try took 0.76 s, but Neon's log shows the database had already started two minutes earlier, so it is not a valid cold measurement. A cold start of the free service is not measured either. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
+Built and tested locally and in continuous integration on Linux. The deployed version passed the submission suite on Render and Neon: 34 passed, 0 failed, 7 skipped (they need a database connection), 2 to do. The first request after a quiet spell (P0-52) was answered in 1.37 s, sent once after 31.5 minutes; Neon's log shows that the database was asleep and started for it. That is not a cold start of the free host, which is not measured. The other open points are under "Unverified" in `docs/ASSUMPTIONS.md`.
 
 Not done: live order tracking pushed to the page (it polls instead).

@@ -193,7 +193,7 @@ No leftover postgres/node processes or temp dirs after any run.
 ## T12 acceptance suites
 - `tests/submission` (39 rows) and `tests/extended` (19 rows) implement `P0-TESTS.md` over HTTP only. A test name starts with its row id (`P0-27 …`); `pnpm p0:status` lists every row as implemented, pending (`it.todo`) or MISSING, and fails on a missing row.
 - Target: `BASE_URL` (and `DATABASE_URL` for [DB] rows), else a disposable local deployment started by `tests/helpers/globalSetup.ts` (`apps/server/test/localTarget.ts`).
-- Pending on purpose: the live run of 25 intents (P0-50), SSE (P0-43, not built), and the manual cold-start measurement (P0-52). The Genie rows (P0-44..49) and P0-51 are covered by in-process tests, not by these suites.
+- Pending on purpose: SSE (P0-43, not built). Done since, outside these suites: the live run of 25 intents (P0-50, `docs/EVALS-25.md`) and the first request after a quiet spell (P0-52, `docs/RELEASE_GATE.md`). The Genie rows (P0-44..49) and P0-51 are covered by in-process tests, not by these suites.
 
 ## T13 provider adapter
 - `createLlm(config)` wraps AI SDK 7 `generateText` / `streamText`. The chain (`LLM_CHAIN`, explicit and ordered) is the only source of models; they are built on first use, so an unused entry never needs a key.
