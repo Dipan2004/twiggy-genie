@@ -260,3 +260,32 @@ it('every dish and restaurant of the dataset can be named next to "my allergies"
   ].filter((t) => namesNoFood(t));
   expect(asks).toEqual([]);
 });
+
+it.each([
+  // the words of a restaurant's name or a city can also be people
+  'food safe for my allergies and hub',
+  'my allergies are saved, my hub as well',
+  'keep my allergies in mind and my co',
+  'for my allergies and royal house',
+  'safe for my allergies and for the desi house',
+  'biryani for my allergies and the two from mumbai',
+  'check my allergies and the delhi two',
+  'for my allergies and that of two',
+  // "none for me", then somebody else has one
+  'No food allergies. my wife has one',
+  'No allergies. my hub does',
+  'no allergy for me. my son has one',
+  'no allergies on my side, royal house does',
+  "I don't have allergies. My kids have some. Order dosa",
+  'I have no allergies, though my wife does.',
+  'mujhe koi allergy nahi. meri wife ko hai',
+])('somebody else has an allergy: %s', (t) => expect(namesNoFood(t)).toBe(true));
+
+it.each([
+  'No food allergies. Order the dosa',
+  "I don't have any allergies. show me what Spice Hub 3 has",
+  'no allergies. what is good here',
+  'No allergies, order whatever it is',
+  'No allergies. I have a budget of 300',
+  'No food allergies. I am vegetarian',
+])('nobody has one: %s', (t) => expect(namesNoFood(t)).toBe(false));
