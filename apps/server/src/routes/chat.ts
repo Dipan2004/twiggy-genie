@@ -38,16 +38,18 @@ import { streamSSE } from 'hono/streaming';
 import type { Logger } from 'pino';
 import { z } from 'zod';
 import { createGate } from '../auth/hasher.js';
-import type { Restrictions } from '../auth/restrictions.js';
+import { tighten, type Restrictions } from '../auth/restrictions.js';
 import { hit, mintAgentToken, revokeToken, tightenProfile } from '../auth/store.js';
 import type { ServerConfig } from '../config.js';
 import { loadProfile, viewCart } from '../services/cart.js';
 import {
+  previewForModel,
   runAgentTurn,
   runCartAction,
   systemPrompt,
   unfinishedText,
   withReply,
+  type Approvals,
   type TraceEntry,
   type TurnResult,
 } from '../genie/agent.js';
@@ -55,11 +57,19 @@ import { APPROVE_CLICK_TEXT, resultsOf, toDisplay } from '../genie/display.js';
 import {
   ACK_HIGH_VALUE,
   ACK_OVER_BUDGET,
+  asksTotal,
   isClearCart,
   limitQuestion,
   readApproval,
 } from '../genie/intent.js';
-import { hearLimit, limitStillOpen, OFFERS, OVER_LIMIT, overLimitText } from '../genie/limit.js';
+import {
+  dishNames,
+  hearLimit,
+  limitStillOpen,
+  OFFERS,
+  OVER_LIMIT,
+  overLimitText,
+} from '../genie/limit.js';
 import {
   allergyQuestion,
   answersAllergy,
@@ -77,7 +87,7 @@ import {
   safetyText,
   saveQuestion,
   whichQuestion,
-  withoutProfileClaims,
+  withoutFalseSaves,
   withoutRemoved,
   withoutSafetyLines,
 } from '../genie/restrictions.js';
@@ -153,18 +163,26 @@ async function finalReply(
   userId: string,
   turn: TurnResult,
   note: string | undefined,
+  /** every allergy and diet stated in this conversation */
+  stated: Restrictions,
 ): Promise<string> {
-  let text = withoutProfileClaims(turn.text);
+  const profile = await loadProfile(pool, userId);
+  let text = withoutFalseSaves(turn.text, profile.profile, beyond(profile.profile, stated));
   const total = turn.previews.at(-1)?.total_inr;
   const hasTotal = (t: string) => t.replace(/,/g, '').includes(String(total));
   // the total stood in a sentence that was taken out
   if (typeof total === 'number' && hasTotal(turn.text) && !hasTotal(text))
     text = `${text || 'Here is your order preview.'}\nTotal: ${formatInr(total)}.`;
   else if (!text && !turn.previews.length)
-    text = !turn.orders.length ? unfinishedText(turn.trace) : turn.text && 'Your order is placed.'; // its claim was all it said
+    // it only copied the server's line: then the server says what applies
+    text = turn.orders.length
+      ? turn.text && 'Your order is placed.'
+      : turn.text
+        ? `Applied in this chat: ${describe(tighten(profile.profile, stated)) || 'no allergies or diet'}.`
+        : unfinishedText(turn.trace);
   if (!turn.interrupted) {
     const { cart } = await viewCart(pool, userId);
-    const over = overLimitText(cart, (await loadProfile(pool, userId)).budget_inr);
+    const over = overLimitText(cart, profile.budget_inr);
     const about = turn.trace.some(
       (t) =>
         (t.tool === 'add_to_cart' && t.ok) ||
@@ -432,16 +450,17 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
           ack: req.acknowledge ?? [],
         });
 
+      const approvals: Approvals = {
+        live: (id) => liveApproval(tx, convId, userId, id, messageId),
+        cartChanged: async () => void (await invalidateApprovals(tx, convId)),
+      };
       let failed = false;
       let turn: TurnResult | null = null;
       try {
         turn = await runAgentTurn({
           llm,
           mcp,
-          approvals: {
-            live: (id) => liveApproval(tx, convId, userId, id, messageId),
-            cartChanged: async () => void (await invalidateApprovals(tx, convId)),
-          },
+          approvals,
           system: systemPrompt({ spicyMin: config.spicyMin, restrictions: chat.described }),
           history: history.map(forModel),
           userText,
@@ -458,6 +477,20 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
         await appendMessage(tx, convId, 'assistant', reply);
         return { ...NOTHING, failed, reply: [none, reply].filter(Boolean).join('\n\n') };
       }
+      // The total was asked for, or an allergy or diet added, and the model did not preview: the server does. Not after a turn
+      // that was cut off (what it did is not known) or that ordered or cancelled something. It never approves or places.
+      if (
+        limit.kind === 'none' &&
+        !turn.interrupted &&
+        !turn.previews.length &&
+        // refused, and the cart is as it was: asking again gets the same answer
+        turn.trace.findLast((t) => t.tool === 'preview_order' || (t.tool === 'add_to_cart' && t.ok))
+          ?.tool !== 'preview_order' &&
+        !turn.orders.length &&
+        !turn.trace.some((t) => t.ok && t.tool === 'cancel_order') &&
+        (chat.applied || asksTotal(req.message ?? '', await dishNames(pool)))
+      )
+        await previewForModel(mcp, turn, approvals, onTool).catch(() => undefined);
       const shown = turn.previews.at(-1);
       const p =
         typeof shown?.confirmation_id === 'string'
@@ -473,7 +506,7 @@ export function chatRoutes({ pool, config, logger, llm, mcpFetch }: ChatDeps): H
               shown!.allergens_in_cart as string[],
             )
           : undefined;
-      const words = await finalReply(pool, userId, turn, note);
+      const words = await finalReply(pool, userId, turn, note, said.now);
       const reply = safety ? [words || 'Here is your order preview.', safety].join('\n\n') : words;
       for (const m of reply === turn.text ? turn.messages : withReply(turn.messages, reply))
         await appendMessage(tx, convId, m.role as 'assistant' | 'tool', m.content);

@@ -3,7 +3,8 @@ import { formatInr } from '@twiggy/core';
 import { retireForLimitQuestion, setStatedLimit, type CartView } from '../services/cart.js';
 import { liftQuestion, limitQuestion, parseLimit } from './intent.js';
 
-const dishNames = async (db: Pool | Tx): Promise<string[]> =>
+/** the lower-case dish names of the catalogue */
+export const dishNames = async (db: Pool | Tx): Promise<string[]> =>
   (await db.query<{ n: string }>('SELECT DISTINCT lower(base_name) AS n FROM dishes')).rows.map(
     (r) => r.n,
   );

@@ -11,7 +11,7 @@
  */
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { CallRecord, Llm } from '@twiggy/llm';
-import { isStepCount, jsonSchema, tool, type ModelMessage, type ToolSet } from 'ai';
+import { isStepCount, jsonSchema, tool, type JSONValue, type ModelMessage, type ToolSet } from 'ai';
 import { createHash, randomUUID } from 'node:crypto';
 import { addToCartIn } from '../mcp/schemas.js';
 import type { CartView } from '../services/cart.js';
@@ -199,6 +199,50 @@ export async function runCartAction(
   }
 }
 
+/**
+ * preview_order, called by the server after a turn whose model should have called it: the same /mcp tool with the person's own
+ * token, so every check is the same. Adds the result to `turn` as if the model had asked. An empty cart changes nothing.
+ */
+export async function previewForModel(
+  mcp: Mcp,
+  turn: TurnResult,
+  approvals: Approvals,
+  onTool?: (t: TraceEntry) => void,
+): Promise<void> {
+  const client = await connect(mcp);
+  try {
+    const seen = await client.callTool({ name: 'view_cart', arguments: {} });
+    if (!(seen.structuredContent as { cart?: CartView } | undefined)?.cart?.items.length) return;
+    const t0 = performance.now();
+    const res = await client.callTool({ name: 'preview_order', arguments: {} });
+    const { ok, body, code } = answerOf(res);
+    const entry: TraceEntry = {
+      tool: 'preview_order',
+      ok,
+      ms: Math.round(performance.now() - t0),
+      args: {},
+      ...(code ? { error_code: code } : {}),
+    };
+    turn.trace.push(entry);
+    onTool?.(entry);
+    if (!ok) return;
+    await approvals.cartChanged();
+    turn.previews.push(body);
+    // the model needs the confirmation id for the person's yes
+    const call = { toolCallId: `server-${randomUUID()}`, toolName: 'preview_order' };
+    const value = withoutEtaBasis(body) as JSONValue;
+    turn.messages.push(
+      { role: 'assistant', content: [{ type: 'tool-call', ...call, input: {} }] },
+      {
+        role: 'tool',
+        content: [{ type: 'tool-result', ...call, output: { type: 'json', value } }],
+      },
+    );
+  } finally {
+    await client.close().catch(() => undefined);
+  }
+}
+
 const DONE: Record<string, string> = {
   add_to_cart:
     'I changed your cart, but I was cut off before I could finish. Please check your cart before asking again.',
@@ -281,18 +325,7 @@ export async function runAgentTurn(d: {
             throw e;
           });
           if (res.isError) ids.giveBack(args.request_id);
-          const text = (res.content as { type: string; text?: string }[] | undefined)?.find(
-            (c) => c.type === 'text',
-          )?.text;
-          const body = (res.structuredContent ?? (text ? safeJson(text) : null) ?? {}) as Record<
-            string,
-            unknown
-          >;
-          const ok = !res.isError;
-          const code = ok
-            ? undefined
-            : ((body.error as { code?: string } | undefined)?.code ??
-              (body.code as string | undefined));
+          const { ok, body, code } = answerOf(res);
           done(ok, code ? { error_code: code } : {});
           if (ok && (t.name === 'add_to_cart' || t.name === 'preview_order'))
             await d.approvals.cartChanged();
@@ -360,6 +393,21 @@ export function withReply(messages: ModelMessage[], text: string): ModelMessage[
 const withoutEtaBasis = (body: Record<string, unknown>): Record<string, unknown> =>
   JSON.parse(JSON.stringify(body, (k, v: unknown) => (k === 'eta_basis' ? undefined : v)));
 
+/** What a tool of /mcp answered: its body, and the error code if it refused. */
+function answerOf(res: { isError?: boolean; structuredContent?: unknown; content?: unknown }) {
+  const text = (res.content as { type: string; text?: string }[] | undefined)?.find(
+    (c) => c.type === 'text',
+  )?.text;
+  const body = (res.structuredContent ?? (text ? safeJson(text) : null) ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const ok = !res.isError;
+  const code = ok
+    ? undefined
+    : ((body.error as { code?: string } | undefined)?.code ?? (body.code as string | undefined));
+  return { ok, body, code };
+}
 const safeJson = (s: string): unknown => {
   try {
     return JSON.parse(s);

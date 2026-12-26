@@ -513,31 +513,69 @@ describe('the line about applied allergies belongs to the server', () => {
     expect((await history(u, conv)).some((m) => m.text?.endsWith(r.card.safety))).toBe(true);
   });
 
-  it('allergies really on the profile: the server says so, once', async () => {
+  it('allergies really on the profile: the model may say so too', async () => {
     const { u, conv } = await start({ allergens: ['egg'] });
     modelSays = 'Total ₹286. Your egg allergy is saved on your profile. Say yes to order.';
     const r = await say(u, 'total?', conv, PREVIEW);
-    expect(r.reply).toBe(`Total ₹286. Say yes to order.\n\n${r.card.safety}`);
+    expect(r.reply).toBe(
+      `Total ₹286. Your egg allergy is saved on your profile. Say yes to order.\n\n${r.card.safety}`,
+    );
     expect(r.card.safety).toMatch(/egg[^;]*\(saved on your profile\)/);
   });
 
-  it('a total in the same sentence as the claim survives, from the preview itself', async () => {
+  it('a false claim is corrected in place: the total beside it survives', async () => {
     const { u, conv } = await start();
     const { total_inr } = (await say(u, 'total?', conv, PREVIEW)).card;
     modelSays = `Your total is ₹${total_inr} with the peanut allergy saved on your profile.`;
     const r = await say(u, 'I am allergic to peanuts', conv, PREVIEW);
-    expect(r.reply).not.toMatch(/peanut allergy saved/);
-    expect(r.reply).toMatch(new RegExp(`Total: ₹${r.card.total_inr}\\b`));
+    expect(r.reply).toMatch(
+      new RegExp(`^Your total is ₹${total_inr} with the peanut allergy noted\\.\\n\\n`),
+    );
   });
 
-  it('nothing left: the usual words', async () => {
+  it('whole replies about the profile reach the customer word for word, and stay in the history', async () => {
+    const u = await person({ diet: 'veg', allergens: ['egg'] });
+    let conv: string | undefined;
+    for (const words of [
+      'Based on your profile, here are 3 vegetarian options:\n- **Idli Sambar** — ₹184, 18 min\n- **Poha** — ₹92, 25 min\n- **Jeera Rice** — ₹231, 30 min\nWhich one would you like?',
+      'Based on your profile, here are 3 vegetarian options: Idli Sambar ₹184, Poha ₹92, Jeera Rice ₹231.',
+      "Your vegetarian diet and egg allergy are saved on your profile. That's why 85 dishes were hidden. Poha is ₹92.",
+      'Your profile has an egg allergy, so egg fried rice is out. Veg Hakka Noodles (₹286) fits.',
+    ]) {
+      modelSays = words;
+      const r = await say(u, 'what do you suggest?', conv);
+      conv = r.conv;
+      expect(r.reply).toBe(words);
+      expect((await history(u, r.conv)).at(-1)!.text).toBe(words);
+    }
+  });
+
+  it('peanut only stated in this chat, egg really saved: the false half is corrected, the rest stays', async () => {
+    const { u, conv } = await start({ allergens: ['egg'] });
+    modelSays =
+      'Your egg allergy is saved on your profile. Your peanut allergy is saved on your profile. Based on your profile, Poha (₹92) fits.';
+    const r = await say(u, "I'm allergic to peanuts", conv, PREVIEW);
+    expect(r.reply).toMatch(
+      /^Your egg allergy is saved on your profile\. Your peanut allergy is noted\. Based on your profile, Poha \(₹92\) fits\.\n/,
+    );
+    // once it is saved, the same words are true
+    await say(u, 'save it', conv);
+    modelSays = 'Your peanut allergy is saved on your profile.';
+    expect((await say(u, 'is it saved?', conv)).reply).toBe(
+      'Your peanut allergy is saved on your profile.',
+    );
+  });
+
+  it('nothing but a copy of the line: the server says it itself', async () => {
     const { u, conv } = await start();
-    modelSays = 'Your peanut allergy is now saved to your profile.';
+    const COPY = 'Allergies and diet applied to this order: no peanut (saved on your profile).';
+    modelSays = COPY;
     const p = await say(u, 'I am allergic to peanuts', conv, PREVIEW);
     expect(p.reply).toMatch(/^Here is your order preview\./);
-    modelSays = 'Your diet comes from your profile.';
-    const none = await say(u, 'and now?', conv);
-    expect(none.reply).toMatch(/^I could not finish your request, and no order was placed\./);
+    modelSays = COPY;
+    expect((await say(u, 'which rules apply?', conv)).reply).toBe(
+      'Applied in this chat: only vegetarian dishes; nothing with peanut.',
+    );
   });
 
   it('an open allergy question stays open, and its answer is still read', async () => {
@@ -564,5 +602,139 @@ describe('the line about applied allergies belongs to the server', () => {
     expect(await orders(u)).toBe(0);
     const r = await say(u, '450', conv, PREVIEW);
     expect(r.card.effective_cap_inr).toBe(450);
+  });
+});
+
+describe('the model does not call preview_order: the server does', () => {
+  const start = async (over: Record<string, unknown> = {}, id = dish.none!) => {
+    const u = await person(over);
+    const { conv } = await say(u, 'go', undefined, add(id));
+    return { u, conv };
+  };
+  const tools = (r: { trace: { tool: string }[] }) => r.trace.map((t) => t.tool);
+
+  it('"Show me the total", then "Yes": exactly one order, for the total shown', async () => {
+    const { u, conv } = await start();
+    modelSays = 'That comes to some rupees.';
+    const r = await say(u, 'Show me the total', conv);
+    expect(r.card).toBeTruthy();
+    expect(tools(r)).toEqual(['preview_order']);
+    expect(r.reply).toBe(`That comes to some rupees.\n\n${r.card.safety}`);
+    expect(JSON.stringify(r)).not.toContain('confirmation_id');
+    expect(await orders(u)).toBe(0);
+    const yes = await say(u, 'Yes', conv, PLACE);
+    expect(yes.order?.total_inr).toBe(r.card.total_inr);
+    expect(await orders(u)).toBe(1);
+    await say(u, 'Yes', conv, PLACE);
+    expect(await orders(u)).toBe(1);
+  });
+
+  it('an added allergy, "don\'t save", the total, "Yes": the previews list it, one order', async () => {
+    const { u, conv } = await start();
+    const a = await say(u, "I'm allergic to peanuts", conv);
+    expect(a.card.safety).toMatch(/nothing with peanut \(from this chat\)/);
+    expect(a.reply).toMatch(/Shall I save it to your profile\?/);
+    expect((await say(u, "don't save", conv)).card).toBeNull();
+    const t = await say(u, 'Show me the total', conv);
+    expect(t.card.safety).toMatch(/nothing with peanut \(from this chat\)/);
+    await say(u, 'Yes', conv, PLACE);
+    expect(await orders(u)).toBe(1);
+  });
+
+  it('it never approves or places: a yes in the same message orders nothing', async () => {
+    const { u, conv } = await start();
+    await say(u, 'Show me the total', conv);
+    const r = await say(u, 'yes, show me the bill', conv, PLACE);
+    expect(r.order).toBeNull();
+    expect(await orders(u)).toBe(0);
+    const { rows } = await h.pool.query(
+      'SELECT count(*)::int AS n FROM conversation_approvals WHERE conversation_id = $1',
+      [conv],
+    );
+    expect(rows[0].n).toBe(0);
+  });
+
+  it('empty cart: the reply stays, no preview', async () => {
+    const u = await person();
+    modelSays = 'Your cart is empty.';
+    const r = await say(u, 'Show me the total');
+    expect(r).toMatchObject({ card: null, trace: [], reply: 'Your cart is empty.' });
+  });
+
+  it('over the limit: refused as before, and a yes orders nothing', async () => {
+    const { u, conv } = await start();
+    await say(u, 'my limit is 20 rupees', conv);
+    const r = await say(u, 'Show me the total', conv);
+    expect(r.card).toBeNull();
+    expect(r.reply).toMatch(/over your ₹20 limit for this order, so it cannot be ordered/);
+    await say(u, 'Yes', conv, PLACE);
+    expect(await orders(u)).toBe(0);
+  });
+
+  it('a dish the allergy forbids: refused, no card', async () => {
+    const { u, conv } = await start({}, dish.peanut);
+    modelSays = 'Noted.';
+    const r = await say(u, "I'm allergic to peanuts", conv);
+    expect(r.trace).toMatchObject([{ tool: 'preview_order', ok: false }]);
+    expect(r.card).toBeNull();
+    expect(r.reply).toMatch(/^Noted\.\n\nFrom now on in this chat: nothing with peanut/);
+  });
+
+  it('an open allergy or limit question: only the question', async () => {
+    const a = await start();
+    await say(a.u, 'I have an allergy', a.conv);
+    const r = await say(a.u, 'Show me the total', a.conv);
+    expect(r.reply).toMatch(WHICH);
+    expect(r).toMatchObject({ card: null, trace: [] });
+    const b = await start();
+    const q = await say(b.u, 'keep it around 450', b.conv);
+    const s = await say(b.u, 'Show me the total', b.conv);
+    expect(s).toMatchObject({ card: null, trace: [], reply: q.reply });
+  });
+
+  it('a message that sets a limit: left to the model', async () => {
+    const { u, conv } = await start();
+    const r = await say(u, 'keep the total under 4000', conv);
+    expect(r).toMatchObject({ card: null, trace: [] });
+  });
+
+  it('a dish name with "total" in it is not a request for the total', async () => {
+    const { u, conv } = await start();
+    const old = await h.pool.query('SELECT name, base_name FROM dishes WHERE id = $1', [dish.egg]);
+    const name = (n: string, b: string) =>
+      h.pool.query('UPDATE dishes SET name = $2, base_name = $3 WHERE id = $1', [dish.egg, n, b]);
+    await name('Total Thali (Special)', 'Total Thali');
+    try {
+      const r = await say(u, 'is the total thali any good?', conv);
+      expect(r).toMatchObject({ card: null, trace: [] });
+      expect((await say(u, 'total thali aside, what is my total?', conv)).card).toBeTruthy();
+    } finally {
+      await name(old.rows[0].name, old.rows[0].base_name);
+    }
+  });
+
+  it('the model tried and was refused: no second try', async () => {
+    const { u, conv } = await start({}, dish.peanut);
+    const r = await say(u, "I'm allergic to peanuts", conv, PREVIEW);
+    expect(r.trace).toMatchObject([{ tool: 'preview_order', ok: false }]);
+    expect(r.trace).toHaveLength(1);
+  });
+
+  it('the model was cut off after a tool ran: no preview on top', async () => {
+    const { u, conv } = await start();
+    const r = await say(u, 'add one more and show the total', conv, add(dish.none!), ['THROW', {}]);
+    expect(tools(r)).toEqual(['add_to_cart']);
+    expect(r.card).toBeNull();
+  });
+
+  it('the model previewed, or cancelled an order: nothing is added', async () => {
+    const { u, conv } = await start();
+    expect(tools(await say(u, 'Show me the total', conv, PREVIEW))).toEqual(['preview_order']);
+    const { order } = await say(u, 'Yes', conv, PLACE);
+    await say(u, 'go', conv, add(dish.none!));
+    const cancel: Act = ['cancel_order', { order_id: order.order_id }];
+    const r = await say(u, 'cancel that order and show the bill', conv, cancel);
+    expect(r.trace).toMatchObject([{ tool: 'cancel_order', ok: true }]);
+    expect(r.card).toBeNull();
   });
 });

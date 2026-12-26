@@ -285,6 +285,20 @@ export function parseLimit(
   return [...loose].some((n) => n !== inr) ? { kind: 'unclear' } : { kind: 'clear', inr };
 }
 
+const ASKED =
+  /\btotal\b(?! (?:number|restaurants?|dishes|options|time|calories))|(?<!\bfor )\bbill\b|\b(?:preview|summary|check-?out)\b|\bcheck out(?= *(?:now|please|pls|my (?:cart|order))?[\s.!?]*$)/;
+const NOT_THIS_CART =
+  /\b(?:how many|last|previous|past|earlier|yesterday)\b|\b(?:don'?t|do not|not|without|no) (?:\w+ ){0,2}(?:total|bill|preview|summary|check-? ?out)\b/;
+/**
+ * The person asks for the total, bill, order summary, preview or checkout. Then the server previews the cart if the model did
+ * not; a wrong "yes" here shows a preview nobody asked for, and never orders. `dishes`: lower-case names, not read as a request.
+ */
+export const asksTotal = (text: string, dishes: readonly string[] = []): boolean => {
+  let t = text.toLowerCase().replace(/[’‘]/g, "'");
+  if (!ASKED.test(t)) return false;
+  for (const d of dishes) if (ASKED.test(d)) t = t.replaceAll(d, ' ');
+  return ASKED.test(t) && !NOT_THIS_CART.test(t);
+};
 /** The whole message asks to empty the cart, and nothing else. Handled without the model; any other wording goes to it. */
 export const isClearCart = (text: string): boolean =>
   /^(?:please\s+)?(?:clear|empty)\s+(?:out\s+)?(?:(?:my|the)\s+)?cart(?:\s+please)?[\s.!]*$/i.test(

@@ -1,7 +1,8 @@
 /** T15: the pure parts of the Genie runtime. No database, no network. */
+import type { Diet } from '@twiggy/core';
 import { describe, expect, it } from 'vitest';
 import { shapeArgs, systemPrompt, unfinishedText } from '../src/genie/agent.ts';
-import { withoutProfileClaims } from '../src/genie/restrictions.ts';
+import { withoutFalseSaves } from '../src/genie/restrictions.ts';
 import { toDisplay } from '../src/genie/display.ts';
 import {
   ACK_HIGH_VALUE,
@@ -9,6 +10,7 @@ import {
   isApproval,
   isClearCart,
   numbersIn,
+  asksTotal,
 } from '../src/genie/intent.ts';
 
 describe('isApproval: only a plain yes counts', () => {
@@ -149,39 +151,134 @@ describe('unfinishedText: the model stopped without a word', () => {
   });
 });
 
-describe("withoutProfileClaims: the model's own words about what is saved", () => {
+describe('withoutFalseSaves: only what is not true is taken out', () => {
+  const P = (diet: Diet = 'nonveg', ...allergens: string[]) => ({ diet, allergens });
+  const peanut = { allergens: ['peanut'] };
+  const f = withoutFalseSaves;
+
+  // word for word: the reply that the first version of this filter emptied, and others like it
   it.each([
-    'Allergies and diet applied to this order: nothing with egg.',
-    '- **Allergies and diet applied to this order:** nothing with egg.',
-    'No allergies or diet are applied to this order.',
-    'Your peanut allergy is saved on your profile.',
-    'I have saved your peanut allergy to your profile.',
-    'Noted, no peanut (saved on your profile).',
-    'Nothing with peanut (saved on your profile).',
-    '- **Allergy applied:** peanut (from your profile)',
+    'Based on your profile, here are 3 vegetarian options: Idli Sambar ₹184, Masala Dosa ₹341, Poha ₹92.',
+    'From your profile I see you are vegetarian, so I picked **Idli Sambar** (₹184).',
     'Your profile says you are vegetarian.',
-    'It is now saved to your profile.',
-    'I used your saved allergies.',
-    'Peanut allergy aapke profile mein saved hai.',
-  ])('removed: %s', (t) => {
-    expect(withoutProfileClaims(t)).toBe('');
-    expect(withoutProfileClaims(`Total: ₹572.50 for two.\n${t} Say yes to order.`)).toMatch(
-      /^Total: ₹572\.50 for two\.\n(?:Say yes to order\.)?$|^Total: ₹572\.50 for two\.$/,
-    );
-  });
-  it.each([
+    'Your profile has a peanut allergy, so Peanut Chikki (₹100) is out. How about Fruit Custard, ₹100?',
+    'I picked **Idli Sambar** from Tiffin Junction 90 for you — it has no egg and fits your profile.',
+    '- **Your profile restrictions applied:** egg allergy, non-veg diet — this dish is eligible',
+    '- **Allergy applied:** peanut (from your profile)',
+    'If you want this saved to your profile, please reply with: "I am allergic to soy".',
+    "I've added Idli Sambar, ₹184, based on your profile.",
+    'I added Peanut Chikki to your cart, which fits the diet on your profile.',
+    'Because of the allergies on your profile, 85 dishes with shellfish were hidden.',
     'That is not saved on your profile.',
+    "Your peanut allergy isn't saved on your profile yet.",
     'Nothing is saved on your profile yet.',
+    'No allergies are saved on your profile.',
+    'It can be saved to your profile.',
     'You can change your diet on your profile page.',
-    'Your ₹500 budget on your profile still applies.',
+    'Your ₹500 budget is saved on your profile.',
     'Your address is saved on your profile.',
-    'Do you have an allergy that is not on your profile?',
-    'Shall I use the diet on your profile?',
+    'Is your peanut allergy saved on your profile?',
+    'Peanut allergy saved for this chat.',
+    'No allergies or diet are applied to this order, so here are 3 options: Poha ₹92, Idli ₹184, Dosa ₹286.',
     '- **Diet applied:** veg\n- **Allergies applied:** peanut',
     'Known allergens in your cart: dairy, tree nut.',
-    'It contains peanut, which you are allergic to.',
     'Two   spaces  and\n\n\nblank lines stay as they are.',
-  ])('kept exactly: %s', (t) => expect(withoutProfileClaims(t)).toBe(t));
+  ])('kept exactly, even with nothing on the profile: %s', (t) => {
+    expect(f(t, P(), peanut)).toBe(t);
+    expect(f(t, P('veg', 'egg'), null)).toBe(t);
+  });
+
+  it.each([
+    ['Your peanut allergy is saved on your profile.', P('veg', 'peanut')],
+    ['Your peanut and egg allergies are saved on your profile.', P('nonveg', 'peanut', 'egg')],
+    ['Nothing with tree nut (saved on your profile).', P('veg', 'tree_nut')],
+    ['Your vegetarian diet is saved on your profile, so I picked Poha, ₹92.', P('veg')],
+    ['I used your saved allergies.', P('nonveg', 'egg')],
+    ['It is saved on your profile.', P('nonveg', 'peanut')],
+    ['Jain diet and gluten allergy, stored in your profile, are applied.', P('jain', 'gluten')],
+    ['Your milk allergy is saved on your profile.', P('veg', 'dairy')],
+  ])('kept, because the profile holds it: %s', (t, p) => expect(f(t, p, null)).toBe(t));
+
+  it('kept although something else is still unsaved in this chat', () => {
+    for (const t of [
+      'Your egg allergy is saved on your profile.',
+      'It has no peanut, and fits the egg allergy saved on your profile.',
+      'Peanut Chikki fits the vegetarian diet saved on your profile.',
+      'I used the allergies saved on your profile.',
+      'Your saved allergies (egg) and peanut are applied.',
+      'Applied: veg (saved on your profile), peanut (from this chat).',
+      'Here are dishes that match your saved profile: Poha ₹92, Idli ₹184.',
+    ])
+      expect(f(t, P('veg', 'egg'), peanut)).toBe(t);
+  });
+
+  it.each([
+    ['Your peanut allergy is saved on your profile.', 'Your peanut allergy is noted.'],
+    ['I have saved your peanut allergy to your profile.', 'I have noted your peanut allergy.'],
+    ["I've added your peanut allergy to your profile.", "I've noted your peanut allergy."],
+    ["I've saved your peanut allergy.", "I've noted your peanut allergy."],
+    ['It is now saved to your profile.', 'It is now noted.'],
+    ['Saved to your profile!', 'Noted!'],
+    ['Noted, no peanut (saved on your profile).', 'Noted, no peanut.'],
+    ['Peanut allergy noted and saved to your profile.', 'Peanut allergy noted.'],
+    [
+      'Your egg and peanut allergies are stored in your profile.',
+      'Your egg and peanut allergies are noted.',
+    ],
+    [
+      'Your profile now has your peanut allergy saved.',
+      'This chat now has your peanut allergy noted.',
+    ],
+    [
+      'Your total is ₹572 with the peanut allergy saved on your profile.',
+      'Your total is ₹572 with the peanut allergy noted.',
+    ],
+    [
+      'Since your peanut allergy is saved on your profile, I picked **Idli Sambar**, ₹184.',
+      'Since your peanut allergy is noted, I picked **Idli Sambar**, ₹184.',
+    ],
+    [
+      'Your peanut allergy has now been added to your profile, so Poha, ₹92, is safe to pick.',
+      'Your peanut allergy has now been noted, so Poha, ₹92, is safe to pick.',
+    ],
+    [
+      'The peanut allergy you mentioned is stored in your account.',
+      'The peanut allergy you mentioned is noted.',
+    ],
+    [
+      '**Peanut allergy** has been **saved** to your profile.',
+      '**Peanut allergy** has been **noted**.',
+    ],
+    ['Your vegan diet is saved on your profile.', 'Your vegan diet is noted.'],
+    ['Your kiwi allergy is saved on your profile.', 'Your kiwi allergy is noted.'],
+  ])('false: %s', (t, out) => {
+    expect(f(t, P('nonveg', 'egg'), peanut)).toBe(out);
+    expect(f(`Poha is ₹92.\n${t} Say yes to order.`, P('nonveg', 'egg'), peanut)).toBe(
+      `Poha is ₹92.\n${out} Say yes to order.`,
+    );
+  });
+
+  it('a copy of the line that the server writes goes, and nothing around it', () => {
+    const none =
+      'No allergies or diet are applied to this order. To add one, tell me here, for example "I am allergic to peanuts", or save it on your profile.';
+    for (const line of [
+      'Allergies and diet applied to this order: only vegetarian dishes, no peanut (saved on your profile).',
+      '- **Allergies and diet applied to this order:** nothing with egg.',
+      none,
+    ]) {
+      expect(f(line, P('veg', 'egg'), null)).toBe('');
+      expect(f(`Poha, ₹92.\n${line}\nSay yes to order.`, P(), peanut)).toBe(
+        'Poha, ₹92.\nSay yes to order.',
+      );
+    }
+  });
+
+  it('a long reply is quick', () => {
+    const t0 = performance.now();
+    for (const w of ['peanut ', 'saved ', 'saved on your profile, ', '(', 'your '])
+      f(w.repeat(3000), P(), peanut);
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
 });
 
 describe('isClearCart: only a message that is nothing but the request', () => {
@@ -240,4 +337,31 @@ describe('toDisplay: a tool call counts as done only if its result says so', () 
       ]).flatMap((r) => (r.role === 'tools' ? r.tools.map((t) => t.ok) : [])),
     ).toEqual([false, true]);
   });
+});
+
+describe('asksTotal: the total, bill, order summary, preview or checkout', () => {
+  it.each([
+    'Show me the total',
+    "what's my total?",
+    'total kitna hua',
+    'the bill please',
+    'show me an order summary',
+    'preview my order',
+    'checkout',
+    'check out please',
+    "I'm ready to check out",
+    "don't save, show me the total",
+  ])('yes: %s', (t) => expect(asksTotal(t)).toBe(true));
+  it.each([
+    'Get me something nice',
+    'Make it two',
+    'yes',
+    'let me check out the menu',
+    'how many restaurants are there in total?',
+    'what was the total of my last order?',
+    "don't checkout yet",
+    'one dosa for Bill',
+    'add the total thali',
+    '',
+  ])('no: %s', (t) => expect(asksTotal(t, ['total thali'])).toBe(false));
 });

@@ -563,39 +563,152 @@ export const withoutSafetyLines = (text: string): string =>
     .join('\n')
     .trim();
 
-const PROFILE_CLAIM = new RegExp(
-  [
-    '\\b(?:saved|stored|added|recorded)\\b.*\\b(?:profile|account)\\b',
-    '\\b(?:profile|account)\\b.*\\b(?:saved|stored|recorded)\\b',
-    '\\b(?:on|in|from|per|to|by|with) (?:your|the|my) (?:saved )?(?:profile|account)\\b',
-    '\\b(?:your|the) (?:profile|account) (?:says|has|shows|lists|includes)\\b',
-    '\\bsaved (?:\\w+ ){0,3}(?:allerg|diet)',
-  ].join('|'),
-  'i',
+/** The whole sentence is a copy of `safetyText`. One that goes on ("..., so here are 3 options") or has a price is not. */
+const COPIED =
+  /^[^a-z\n]*(?:allergies and diet applied to this order:[^₹]*|no allergies or diet are applied to this order\W*)$/i;
+const COPIED_END = /^To add one, tell me here\b/;
+
+const FILLER = words(
+  "your the my a an and & , / ( ) + also now already just it it's its this that that's them these both all i i've we we've is are was were has have had been be as with no nothing only not any dish dishes food noted permanently : aur ka ki mein on in to into under for you mentioned told said me",
 );
-/** "Not saved", "nothing is saved", "you can change it on your profile": no claim that something is there. */
-const NO_CLAIM =
-  /(?:\bnot|\bnever|n['’]t) (?:\w+ ){0,2}(?:saved|stored|added|on|in|from)\b|\bnothing (?:is|was|has been)\b|\bno (?:allerg|diet)[^,(]*\b(?:saved|on|in)\b|\b(?:save|add|change|update|edit|remove|set) (?:(?!saved|stored).)*\b(?:profile|account)\b/i;
-const ABOUT_FOOD = /allerg|\bdiet|\bveg|\bjain\b|eggetarian|restriction/i;
-const ABOUT_OTHER = /budget|limit|address|\bcity\b/i;
+const ABOUT = /^(?:allerg(?:y|ies|ens?)|diet(?:ary)?|restrictions?|preferences?)$/;
+const ACTION = words("it it's this that that's them i i've we we've now just been noted");
+const PROFILE = /^(?:profile|account)(?:['’]s)?$/;
+/** before the verb: nothing is claimed ("not saved", "if you want it saved", "can be saved", "no allergies are saved") */
+const NOT_CLAIMED =
+  /(?:\b(?:not|never|if|once|when|until|unless|want|would like|can|could|should|nothing(?! with)|none|no (?:food )?(?:allerg|diet|restriction)\w*|be)|n['’]t)\b[^,;—–]*$/i;
+const HERE_ONLY = /^[^,;—–]{0,60}\b(?:this|the|our) (?:chat|conversation|order|session)\b/i;
+const TO_PROFILE =
+  /\s*\b(?:on|in|to|into|under|with)\s+(?:(?:your|the|my|aapke|apne)\s+)?(?:\w+\s+)?(?:profile|account)\b/i;
+const DIETS: [RegExp, string][] = [
+  [/^non-?veg(?:etarian)?$/, 'nonveg'],
+  [/^(?:veg|vegetarian)$/, 'veg'],
+  [/^jain$/, 'jain'],
+  [/^(?:eggetarian|eggitarian)$/, 'eggetarian'],
+  [/^vegan$/, 'vegan'],
+];
+
+type Saved = { diet: Diet; allergens: string[] };
+/** The first false claim in one sentence, corrected; null if there is none. */
+function correctOne(s: string, profile: Saved, unsaved: Restrictions | null): string | null {
+  const t = [...s.matchAll(/[\p{L}\p{M}\p{N}'’_-]+|[^\s*"“”]/gu)].map((m) => ({
+    w: m[0]
+      .toLowerCase()
+      .replace(/’/g, "'")
+      .replace(/-free$/, ''),
+    at: m.index,
+    end: m.index + m[0].length,
+  }));
+  const w = t.map((x) => x.w);
+  for (let v = 0; v < t.length; v++) {
+    if (!/^(?:saved|stored|recorded|added)$/.test(w[v]!)) continue;
+    const { at, end } = t[v]!;
+    if (NOT_CLAIMED.test(s.slice(Math.max(0, at - 80), at))) continue;
+    // what the verb is about: the names and small words that stand right next to it, on both sides
+    const names: string[] = [];
+    let about = false;
+    let action = v === 0;
+    let after = false; // the profile is named after the verb
+    let before = false;
+    /** reads at most three words from `i` on (going right) or up to `i` (going left); 0 = the walk ends */
+    const read = (i: number, dir: 1 | -1): number => {
+      const x = w[i]!;
+      if (PROFILE.test(x)) return (dir > 0 ? (after = true) : (before = true), 1);
+      const diet = DIETS.find(([re]) => re.test(x));
+      if (diet) return (names.push(diet[1]), 1);
+      for (let n = 3; n > 0; n--) {
+        const from = dir > 0 ? i : i - n + 1;
+        if (from < 0 || from + n > w.length || (n === 1 && FILLER.has(x))) continue;
+        const text = w
+          .slice(from, from + n)
+          .join(' ')
+          .replace(/_/g, ' ');
+        if (FILLER.has(w[from]!) || FILLER.has(w[from + n - 1]!)) continue;
+        if (normalizeAllergens([text]).length && isAllergen(text)) return (names.push(text), n);
+      }
+      if (
+        unsaved?.allergens.includes(x) ||
+        (ABOUT.test(w[i + 1] ?? '') &&
+          !FILLER.has(x) &&
+          !ABOUT.test(x) &&
+          !NO_FOOD.has(x) &&
+          /^\p{L}/u.test(x) &&
+          !/^saved$|^dietary$/.test(x))
+      )
+        return (names.push(x), 1);
+      if (ABOUT.test(x)) return ((about = true), 1);
+      if (ACTION.has(x)) action = true;
+      return FILLER.has(x) ? 1 : 0;
+    };
+    for (let i = v + 1, n; i < t.length && w[i] !== ')' && (n = read(i, 1)); i += n)
+      if (after && w[i + 1] !== ':') break;
+    if (w[v] === 'added' && !after) continue; // to the cart
+    for (let i = v - 1, n; i >= 0 && (n = read(i, -1)); i -= n);
+    if (!after && !before && (!(about || names.length) || HERE_ONLY.test(s.slice(end)))) continue;
+    if (!names.length && !about && /budget|limit|address|\bcity\b/i.test(s)) continue;
+
+    const holds = names.length
+      ? names.every((n) =>
+          n === 'nonveg'
+            ? ['nonveg', 'any'].includes(profile.diet)
+            : n === profile.diet ||
+              normalizeAllergens([n]).some((a) => profile.allergens.includes(a)),
+        )
+      : !(action && unsaved) &&
+        (profile.allergens.length > 0 || !['nonveg', 'any'].includes(profile.diet));
+    if (holds) continue;
+
+    const rest = s.slice(end);
+    const bracket = /[([]\s*$/.exec(s.slice(0, at));
+    const closed = /^[^()[\]]*[)\]]/.exec(rest);
+    if (bracket && closed && !names.some((n) => closed[0].toLowerCase().includes(n)))
+      return s.slice(0, bracket.index).trimEnd() + rest.slice(closed[0].length);
+    let left = s.slice(0, at);
+    if (!after && before)
+      left = TO_PROFILE.test(left)
+        ? left.replace(TO_PROFILE, '').replace(/^[\s,]+/, '')
+        : left.replace(/\b(your|the)( \w+)? (?:profile|account)\b/i, (m) =>
+            /^[A-Z]/.test(m) ? 'This chat' : 'this chat',
+          );
+    const verb = /^[A-Z]/.test(s.slice(at)) ? 'Noted' : 'noted';
+    return `${left}${verb}${after ? rest.replace(TO_PROFILE, '') : rest}`.replace(
+      /\bnoted,? (?:and|&) noted\b/i,
+      'noted',
+    );
+  }
+  return null;
+}
 /**
- * The model's own words without the sentences that belong to the server: a copy of `safetyText`, and any claim that an allergy or
- * a diet is saved on, or comes from, the profile. Questions stay. ponytail: a word list, so a claim in other words gets through.
+ * The model's own words, without a copy of `safetyText` (the server writes that line) and without a claim that an allergy or a
+ * diet is saved when the profile does not hold it. Only the false words change ("saved on your profile" -> "noted"): what else
+ * the sentence says, dishes and prices too, stays. `unsaved`: what was stated in this chat and is not on the profile.
+ * ponytail: a word list, so a claim in other words gets through.
  */
-export function withoutProfileClaims(text: string): string {
-  const goes = (s: string) =>
-    SAFETY_LINE.test(s) ||
-    (PROFILE_CLAIM.test(s) &&
-      !NO_CLAIM.test(s) &&
-      !/\?\W*$/.test(s) &&
-      (ABOUT_FOOD.test(s) || !ABOUT_OTHER.test(s)));
-  const lines = text.split('\n').flatMap((line) => {
-    const all = line.split(/(?<=[.!?]) +/);
-    const kept = all.filter((s) => !goes(s));
-    return kept.length === all.length ? [line] : kept.length ? [kept.join(' ')] : [];
-  });
-  const left = lines.join('\n');
-  return left === text ? text : left.trim();
+export function withoutFalseSaves(
+  text: string,
+  profile: Saved,
+  unsaved: Restrictions | null,
+): string {
+  const parts = text.split(/((?<=[.!?]) +|\n)/); // sentence, separator, sentence, ...
+  let out = '';
+  let copied = false;
+  let changed = false;
+  for (let i = 0; i < parts.length; i += 2) {
+    let s = parts[i]!;
+    copied = COPIED.test(s) || (copied && COPIED_END.test(s));
+    changed ||= copied;
+    if (copied) continue;
+    for (
+      let c, n = 0;
+      n < 5 && !/\?\W*$/.test(s) && (c = correctOne(s, profile, unsaved)) !== null;
+      n++
+    ) {
+      s = c;
+      changed = true;
+    }
+    out += s + (parts[i + 1] ?? '');
+  }
+  return changed ? out.trim() : text;
 }
 
 /** Asked when somebody speaks of an allergy and no food was understood. Nothing is previewed or ordered until it is answered. */

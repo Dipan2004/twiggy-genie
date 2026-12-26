@@ -461,7 +461,7 @@ describe('T5: saving', () => {
   it('retried and repeated messages', async () => {
     const u = await person();
     const first = { message: 'I am allergic to eggs', client_message_id: randomUUID() };
-    const q = await say(u, first, undefined, add(safe));
+    const q = await say(u, first);
     expect((await say(u, first)).conv).toBe(q.conv);
     const yes = { message: 'yes', client_message_id: randomUUID() };
     const s = await say(u, yes, q.conv);
@@ -469,7 +469,8 @@ describe('T5: saving', () => {
     await h.pool.query(`UPDATE users SET allergens = '{}' WHERE id = $1`, [u.id]); // removed again in the profile
     expect((await say(u, yes, q.conv)).reply).toBe(s.reply);
     expect((await saved(u)).allergens).toEqual([]);
-    await say(u, 'total?', q.conv, PREVIEW);
+    await say(u, 'go', q.conv, add(safe));
+    expect((await say(u, 'total?', q.conv, PREVIEW)).card).toBeTruthy();
     await say(u, yes, q.conv, PLACE); // the old yes orders nothing
     expect(await orders(u)).toEqual([]);
   });

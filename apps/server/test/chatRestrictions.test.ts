@@ -388,9 +388,12 @@ describe('saving it to the profile', () => {
   });
   it('a bare yes that could mean an order means neither, however often it is said', async () => {
     const u = await person();
-    const { conv, preview_id } = await upToPreview(u, safe.id);
+    const { conv, preview_id: old } = await upToPreview(u, safe.id);
     script = () => ({ text: 'Noted.' });
-    expect((await chat(u, { message: 'no dairy', preview_id }, conv)).reply).toMatch(ASKS);
+    const q = await chat(u, { message: 'no dairy', preview_id: old }, conv);
+    expect(q.reply).toMatch(ASKS);
+    const { preview_id } = q.card!; // the server previewed again, with "no dairy"
+    expect(preview_id).not.toBe(old);
     script = place;
     const before = ran;
     for (const yes of ['yes', 'ok', 'confirm'])
@@ -398,6 +401,8 @@ describe('saving it to the profile', () => {
     expect(ran).toBe(before);
     expect(await orders(u)).toBe(0);
     expect((await saved(u)).allergens).toEqual([]);
+    const stale = await chat(u, { message: 'yes, place the order', preview_id: old }, conv);
+    expect(stale.order).toBeNull();
     // the order's own words place the order and save nothing
     const r = await chat(u, { message: 'yes, place the order', preview_id }, conv);
     expect(r.order, r.reply).toBeTruthy();
@@ -528,9 +533,11 @@ describe('an allergy and no food (T5)', () => {
     expect(await orders(u)).toBe(0);
 
     script = () => ({ text: 'Noted.' });
-    expect((await chat(u, 'peanuts', conv)).reply).toMatch(/nothing with peanut/);
+    const named = await chat(u, 'peanuts', conv);
+    expect(named.reply).toMatch(/nothing with peanut/);
     script = place;
-    const r = await chat(u, { ...yes, preview_id }, conv);
+    expect((await chat(u, { ...yes, preview_id }, conv)).order).toBeNull(); // the preview from before the allergy
+    const r = await chat(u, { ...yes, preview_id: named.card!.preview_id }, conv);
     expect(r.order, r.reply).toBeTruthy();
     expect(await orders(u)).toBe(1);
   });
